@@ -1,6 +1,8 @@
-# 办公助手 (Local Office Assistant) 3.1
+# Froffice 3.2
 
-在本机运行的离线办公助手。所有工具都在这台电脑上处理文件，不联网；AI 助手可以接本机模型（Ollama / LM Studio），也可以按需接在线接口。
+**全能办公助手 · 本地离线·文件不出本机**
+
+在本机运行的离线办公助手。所有工具都在这台电脑上处理文件，不联网；AI 助手可以接本机模型（Ollama / LM Studio），也可以按需接在线接口。界面有英文和简体中文两种语言。
 
 ---
 
@@ -104,6 +106,15 @@
 | 运行日志 | `.local-server/office-service.stdout.log`、`.local-server/office-service.stderr.log` |
 | 临时文件 | `server/storage/temp/`（成果文件 2 小时后清理；打开的文档在 `docs/` 下，24 小时未访问后清理） |
 | 本地设置 | `server/data/settings.json` |
+
+## 界面语言
+
+- 侧栏底部的语言下拉框（English / 简体中文）可以随时切换，**只影响当前标签页**，切换时不刷新页面，打开中的文档、已选文件、识别结果和 AI 回答都会保留。
+- 「设置 → 界面语言 → 默认语言」决定每次打开 Froffice 时用哪种语言；从没设置过时默认英文。
+- 英文界面下，AI 助手的回答也会用英文（翻译任务按所选目标语言输出）。
+- 文案在 `client/src/i18n/locales/`：`en.js` 是基准（所有键都在这里），`zh-CN.js` 是中文。新增文字时两个文件都要加同名的键。
+- 新增一种语言：复制 `en.js` 改名（如 `ja.js`）并翻译，在 `client/src/i18n/index.js` 的 `LANGUAGES` 里登记。
+- 已知限制：服务器返回的部分错误说明（如“密码不正确”）目前仍是中文。
 
 ## 开发
 

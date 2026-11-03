@@ -25,9 +25,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Local Office Suite API",
-    version="3.1.0",
-    description="本地 100% 离线办公微服务中台",
+    title="Froffice API",
+    version="3.2.0",
+    description="Froffice 全能办公助手 · 本地离线",
     lifespan=lifespan
 )
 
@@ -54,8 +54,8 @@ app.include_router(doc_router)
 def health():
     return {
         "status": "healthy",
-        "app": "Local Office Suite",
-        "version": "3.1.0",
+        "app": "Froffice",
+        "version": "3.2.0",
         "mode": "offline",
         "features": {
             "pdf_merge": True,

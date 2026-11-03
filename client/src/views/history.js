@@ -7,25 +7,28 @@ import { history, OUTPUT_TTL_MS } from '../state.js';
 import { escapeHtml } from '../utils/file-helper.js';
 import { $, html, kindTag } from '../ui.js';
 import { resultActions, bindResultActions } from './tool.js';
+import { TOOL_MAP } from '../tools.js';
+import { t, getLanguage } from '../i18n/index.js';
 
 function timeText(t) {
   const d = new Date(t);
   const pad = (n) => String(n).padStart(2, '0');
   const today = new Date().toDateString() === d.toDateString();
-  return `${today ? '今天' : `${d.getMonth() + 1}月${d.getDate()}日`} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = today ? t('time.today') : d.toLocaleDateString(getLanguage(), { month: 'short', day: 'numeric' });
+  return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function leftText(entry) {
   const left = OUTPUT_TTL_MS - (Date.now() - entry.time);
   const mins = Math.max(1, Math.round(left / 60000));
-  return mins >= 60 ? `还可下载约 ${Math.floor(mins / 60)} 小时 ${mins % 60} 分` : `还可下载约 ${mins} 分钟`;
+  return mins >= 60 ? t('history.leftHours', { h: Math.floor(mins / 60), m: mins % 60 }) : t('history.leftMinutes', { m: mins });
 }
 
 export function renderHistory(view) {
   view.innerHTML = html`
     <div class="page-head">
-      <div><h2>处理记录</h2><p>记录只保存在这台电脑的浏览器里。成果文件在本机保留 2 小时，过期后需要重新处理。</p></div>
-      <button class="quiet-button" id="clear-history">清空记录</button>
+      <div><h2>${t('nav.history')}</h2><p>${t('history.lead')}</p></div>
+      <button class="quiet-button" id="clear-history">${t('history.clear')}</button>
     </div>
     <section class="studio-panel"><ul class="result-list" id="history-list"></ul></section>`;
 
@@ -40,19 +43,19 @@ export function renderHistory(view) {
       return html`
         <li class="result-row ${expired ? 'expired' : 'ok'}" data-id="${e.id}">
           <div class="result-main">
-            <span class="result-meta"><span>${escapeHtml(e.toolName || e.tool)}</span><span>${timeText(e.time)}</span>${kindTag(e.filename)}</span>
+            <span class="result-meta"><span>${escapeHtml(TOOL_MAP[e.tool] ? TOOL_MAP[e.tool].name : (e.toolName || e.tool))}</span><span>${timeText(e.time)}</span>${kindTag(e.filename)}</span>
             <strong title="${escapeHtml(e.filename)}">${escapeHtml(e.filename)}</strong>
-            <small class="result-status">${escapeHtml(e.info || '')}${e.input ? ` · 来自 ${escapeHtml(e.input)}` : ''}</small>
-            <small class="result-expiry">${expired ? '成果文件已清理，需要重新处理' : leftText(e)}</small>
+            <small class="result-status">${escapeHtml(e.info || '')}${e.input ? ` · ${escapeHtml(t('history.from', { name: e.input }))}` : ''}</small>
+            <small class="result-expiry">${expired ? t('history.expired') : leftText(e)}</small>
           </div>
           <div class="result-actions">
             ${expired ? '' : resultActions(e.filename, e.tool)}
-            <button type="button" class="text-button danger" data-remove="${e.id}">删除记录</button>
+            <button type="button" class="text-button danger" data-remove="${e.id}">${t('history.remove')}</button>
           </div>
         </li>`;
     }).join('') : html`
-      <div class="empty-state"><span class="empty-icon">☰</span><div><strong>还没有处理过文件。</strong>
-        <p>去 <a class="text-button" href="#/">工作台</a> 放入文件，处理结果会自动记在这里。</p></div></div>`;
+      <div class="empty-state"><span class="empty-icon">☰</span><div><strong>${t('history.empty')}</strong>
+        <p>${t('history.emptyHint')} <a class="text-button" href="#/">${t('nav.home')} →</a></p></div></div>`;
   }
 
   list.addEventListener('click', (e) => {
@@ -63,7 +66,7 @@ export function renderHistory(view) {
     }
   });
   $('#clear-history', view).addEventListener('click', () => {
-    if (confirm('清空所有处理记录？已生成的文件不受影响，2 小时后会自动清理。')) {
+    if (confirm(t('history.confirmClear'))) {
       history.clear();
       render();
     }

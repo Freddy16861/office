@@ -12,78 +12,88 @@ import { $, $$, html, toast, openPreview, outputUrl, canPreview, renderMarkdown,
 import { docFile, openOutput } from '../docs.js';
 import { fieldHtml, collectFields } from './tool.js';
 import { toolHref } from './home.js';
+import { t, tOr, text, onLanguageChange, applyTranslations } from '../i18n/index.js';
+import { TARGET_LANGS, replyLang } from './ai.js';
 
-const AI_TASKS = [
-  ['summarize', '摘要'], ['extract', '提取要点'], ['translate', '翻译'], ['polish', '润色'], ['ask', '提问'],
-];
+const AI_TASKS = ['summarize', 'extract', 'translate', 'polish', 'ask'];
+
+/** 服务器返回的操作说明 {key, vars} → 当前语言文字 */
+function verLabel(label) {
+  if (!label) return '';
+  if (!label.key) return label.text || '';
+  const vars = { ...(label.vars || {}) };
+  if (vars.tool !== undefined) vars.tool = tOr(`tool.${vars.tool}.name`, vars.tool || t('ver.result'));
+  if (label.key === 'ocrDone') return t(vars.straightened ? 'doc.ocrDoneStraight' : 'doc.ocrDone', vars);
+  return t(`ver.${label.key}`, vars);
+}
 
 /* ---------- 功能区：按文档类型列出操作 ---------- */
 function ribbonFor(info) {
   const tool = (id) => ({ tool: id });
   const tabs = [];
   if (info.kind === 'pdf') {
-    tabs.push({ id: 'page', name: '页面', items: [
-      { act: 'rotate-left', icon: '↺', label: '向左转' },
-      { act: 'rotate-right', icon: '↻', label: '向右转' },
-      { act: 'delete', icon: '⌫', label: '删除页' },
-      { act: 'extract', icon: '⇱', label: '提取页' },
-      { act: 'duplicate', icon: '⧉', label: '复制页' },
-      { act: 'insert-blank', icon: '▭', label: '插入空白页' },
-      { act: 'insert-file', icon: '⊕', label: '插入文件' },
+    tabs.push({ id: 'page', name: t('doc.tab.page'), items: [
+      { act: 'rotate-left', icon: '↺', label: t('doc.btn.rotateLeft') },
+      { act: 'rotate-right', icon: '↻', label: t('doc.btn.rotateRight') },
+      { act: 'delete', icon: '⌫', label: t('doc.btn.deletePage') },
+      { act: 'extract', icon: '⇱', label: t('doc.btn.extractPage') },
+      { act: 'duplicate', icon: '⧉', label: t('doc.btn.duplicatePage') },
+      { act: 'insert-blank', icon: '▭', label: t('doc.btn.insertBlank') },
+      { act: 'insert-file', icon: '⊕', label: t('doc.btn.insertFile') },
       { sep: true },
-      { ...tool('split'), icon: '✂', label: '拆分' },
-      { ...tool('compress'), icon: '⇲', label: '压缩' },
+      { ...tool('split'), icon: '✂', label: t('doc.btn.split') },
+      { ...tool('compress'), icon: '⇲', label: t('doc.btn.compress') },
     ] });
-    tabs.push({ id: 'convert', name: '转换', items: [
-      { ...tool('pdf-to-word'), icon: 'W', label: '转 Word' },
-      { ...tool('pdf-to-excel'), icon: 'X', label: '转 Excel' },
-      { ...tool('pdf-to-ppt'), icon: 'P', label: '转 PPT' },
-      { ...tool('pdf-to-images'), icon: '▣', label: '转图片' },
-      { ...tool('pdf-to-long-image'), icon: '▯', label: '转长图' },
-      { ...tool('pdf-to-text'), icon: 'T', label: '导出文字' },
+    tabs.push({ id: 'convert', name: t('doc.tab.convert'), items: [
+      { ...tool('pdf-to-word'), icon: 'W', label: t('doc.btn.toWord') },
+      { ...tool('pdf-to-excel'), icon: 'X', label: t('doc.btn.toExcel') },
+      { ...tool('pdf-to-ppt'), icon: 'P', label: t('doc.btn.toPpt') },
+      { ...tool('pdf-to-images'), icon: '▣', label: t('doc.btn.toImages') },
+      { ...tool('pdf-to-long-image'), icon: '▯', label: t('doc.btn.toLongImage') },
+      { ...tool('pdf-to-text'), icon: 'T', label: t('doc.btn.exportText') },
     ] });
-    tabs.push({ id: 'recognize', name: '识别与 AI', items: [
-      { act: 'ocr', icon: '◉', label: '识别文字' },
-      { act: 'text', icon: '≡', label: '查看文字' },
-      { act: 'ai', icon: '✦', label: 'AI 助手' },
-      { act: 'compare', icon: '⇄', label: '与另一版比对' },
+    tabs.push({ id: 'recognize', name: t('doc.tab.recognize'), items: [
+      { act: 'ocr', icon: '◉', label: t('doc.btn.ocr') },
+      { act: 'text', icon: '≡', label: t('doc.btn.viewText') },
+      { act: 'ai', icon: '✦', label: t('doc.btn.ai') },
+      { act: 'compare', icon: '⇄', label: t('doc.btn.compare') },
     ] });
-    tabs.push({ id: 'protect', name: '保护与水印', items: [
-      { ...tool('add-watermark'), icon: '≋', label: '加水印' },
-      { ...tool('remove-watermark'), icon: '⌀', label: '去文字水印' },
-      { ...tool('set-password'), icon: '⚿', label: '设置密码' },
-      { ...tool('unlock'), icon: '⊘', label: '解除限制' },
+    tabs.push({ id: 'protect', name: t('doc.tab.protect'), items: [
+      { ...tool('add-watermark'), icon: '≋', label: t('doc.btn.watermark') },
+      { ...tool('remove-watermark'), icon: '⌀', label: t('doc.btn.removeWatermark') },
+      { ...tool('set-password'), icon: '⚿', label: t('doc.btn.setPassword') },
+      { ...tool('unlock'), icon: '⊘', label: t('doc.btn.unlock') },
     ] });
   } else if (info.kind === 'image') {
-    tabs.push({ id: 'image', name: '图片', items: [
-      { act: 'rotate-left', icon: '↺', label: '向左转' },
-      { act: 'rotate-right', icon: '↻', label: '向右转' },
-      { ...tool('remove-stamp'), icon: '◎', label: '去红章' },
-      { ...tool('images-to-pdf'), icon: '⊞', label: '转 PDF' },
+    tabs.push({ id: 'image', name: t('doc.tab.image'), items: [
+      { act: 'rotate-left', icon: '↺', label: t('doc.btn.rotateLeft') },
+      { act: 'rotate-right', icon: '↻', label: t('doc.btn.rotateRight') },
+      { ...tool('remove-stamp'), icon: '◎', label: t('doc.btn.removeStamp') },
+      { ...tool('images-to-pdf'), icon: '⊞', label: t('doc.btn.toPdf') },
     ] });
-    tabs.push({ id: 'recognize', name: '识别与 AI', items: [
-      { act: 'text', icon: '◉', label: '识别文字' },
-      { act: 'ai', icon: '✦', label: 'AI 助手' },
+    tabs.push({ id: 'recognize', name: t('doc.tab.recognize'), items: [
+      { act: 'text', icon: '◉', label: t('doc.btn.ocr') },
+      { act: 'ai', icon: '✦', label: t('doc.btn.ai') },
     ] });
   } else if (info.kind === 'office') {
     const ext = info.ext;
-    tabs.push({ id: 'office', name: '文档', items: [
-      { ...tool('office-to-pdf'), icon: '⇢', label: '转 PDF' },
+    tabs.push({ id: 'office', name: t('doc.tab.office'), items: [
+      { ...tool('office-to-pdf'), icon: '⇢', label: t('doc.btn.toPdf') },
       ...(['.docx', '.xlsx', '.xlsm', '.pptx'].includes(ext) ? [
-        { ...tool('set-password'), icon: '⚿', label: '设置密码' },
-        { ...tool('unlock'), icon: '⊘', label: '解除限制' },
+        { ...tool('set-password'), icon: '⚿', label: t('doc.btn.setPassword') },
+        { ...tool('unlock'), icon: '⊘', label: t('doc.btn.unlock') },
       ] : []),
-      ...(['.doc', '.xls', '.ppt'].includes(ext) ? [{ ...tool('remove-password'), icon: '⚷', label: '移除密码' }] : []),
+      ...(['.doc', '.xls', '.ppt'].includes(ext) ? [{ ...tool('remove-password'), icon: '⚷', label: t('doc.btn.removePassword') }] : []),
     ] });
-    tabs.push({ id: 'recognize', name: '文字与 AI', items: [
-      { act: 'text', icon: '≡', label: '查看文字' },
-      { act: 'ai', icon: '✦', label: 'AI 助手' },
-      { act: 'compare', icon: '⇄', label: '与另一版比对' },
+    tabs.push({ id: 'recognize', name: t('doc.tab.textAi'), items: [
+      { act: 'text', icon: '≡', label: t('doc.btn.viewText') },
+      { act: 'ai', icon: '✦', label: t('doc.btn.ai') },
+      { act: 'compare', icon: '⇄', label: t('doc.btn.compare') },
     ] });
   } else {
-    tabs.push({ id: 'text', name: '文字与 AI', items: [
-      { act: 'ai', icon: '✦', label: 'AI 助手' },
-      { act: 'compare', icon: '⇄', label: '与另一版比对' },
+    tabs.push({ id: 'text', name: t('doc.tab.textAi'), items: [
+      { act: 'ai', icon: '✦', label: t('doc.btn.ai') },
+      { act: 'compare', icon: '⇄', label: t('doc.btn.compare') },
     ] });
   }
   return tabs;
@@ -91,7 +101,7 @@ function ribbonFor(info) {
 
 export function renderDoc(view, id) {
   view.classList.add('is-doc');
-  view.innerHTML = html`<div class="doc-loading"><div class="progress-track"><div class="progress-fill indeterminate"></div></div><p>正在打开文档…</p></div>`;
+  view.innerHTML = html`<div class="doc-loading"><div class="progress-track"><div class="progress-fill indeterminate"></div></div><p>${t('doc.opening')}</p></div>`;
 
   let info = null;
   let tabs = [];
@@ -102,6 +112,9 @@ export function renderDoc(view, id) {
   let zoom = 'fit';
   let panel = null; // { type: 'tool' | 'text' | 'ai' | 'results', tool }
   const results = []; // 本次打开期间的处理结果
+  // 切换语言会重绘面板：文字和 AI 回答缓存下来，不必重新识别 / 重新问
+  let textCache = null; // { rev, res, edited }
+  let aiLast = null;
   let busy = false;
   let disposed = false;
   // 所有 DOM 查询都限定在本次打开的外壳里：切换到别的文档后，旧的异步回调不会改到新页面
@@ -118,7 +131,7 @@ export function renderDoc(view, id) {
     if (disposed) return;
     recentDocs.remove(id);
     view.innerHTML = html`<div class="doc-empty"><div class="empty-state"><span class="empty-icon">?</span><div>
-      <strong>${escapeHtml(err.message)}</strong><p>打开的文档在本机保留 24 小时。<a class="text-button" href="#/">重新打开文件</a></p></div></div></div>`;
+      <strong>${escapeHtml(err.message)}</strong><p>${t('doc.keptHint')} <a class="text-button" href="#/">${t('doc.reopen')}</a></p></div></div></div>`;
   });
 
   /* ---------- 骨架 ---------- */
@@ -126,40 +139,41 @@ export function renderDoc(view, id) {
     view.innerHTML = html`
       <div class="doc-shell">
         <header class="doc-top">
-          <a class="icon-button" href="#/" title="返回工作台" aria-label="返回工作台">←</a>
+          <a class="icon-button" href="#/" data-i18n-title="doc.back" data-i18n-aria="doc.back">←</a>
           <div class="doc-title">
             <strong id="doc-name"></strong>
             <small id="doc-meta"></small>
           </div>
           <div class="doc-top-actions">
-            <button class="quiet-button small" id="undo-btn" title="撤销 (Ctrl+Z)">↶<span> 撤销</span></button>
-            <button class="quiet-button small" id="redo-btn" title="重做 (Ctrl+Y)">↷<span> 重做</span></button>
-            <a class="dock-primary small" id="save-btn" href="#" download>下载</a>
+            <button class="quiet-button small" id="undo-btn">↶<span data-i18n="doc.undo"></span></button>
+            <button class="quiet-button small" id="redo-btn">↷<span data-i18n="doc.redo"></span></button>
+            <a class="dock-primary small" id="save-btn" href="#" download>${t('common.download')}</a>
           </div>
         </header>
-        <nav class="doc-ribbon" aria-label="文档操作">
+        <nav class="doc-ribbon" data-i18n-aria="doc.actions">
           <div class="ribbon-tabs" role="tablist" id="ribbon-tabs"></div>
           <div class="ribbon-items" id="ribbon-items"></div>
           <div class="ribbon-target" id="ribbon-target"></div>
         </nav>
         <div id="doc-banner"></div>
         <div class="doc-body">
-          <aside class="doc-thumbs" id="doc-thumbs" aria-label="页面缩略图"></aside>
-          <section class="doc-canvas" id="doc-canvas" tabindex="0" aria-label="文档页面"></section>
+          <aside class="doc-thumbs" id="doc-thumbs" data-i18n-aria="doc.thumbs"></aside>
+          <section class="doc-canvas" id="doc-canvas" tabindex="0" data-i18n-aria="doc.pagesLabel"></section>
           <aside class="doc-panel" id="doc-panel" hidden></aside>
         </div>
         <footer class="doc-status">
           <span id="status-page"></span>
           <span class="doc-zoom">
-            <button class="text-button" data-zoom="out" aria-label="缩小">−</button>
-            <span id="zoom-label">适合宽度</span>
-            <button class="text-button" data-zoom="in" aria-label="放大">＋</button>
-            <button class="text-button" data-zoom="fit">适合宽度</button>
+            <button class="text-button" data-zoom="out" data-i18n-aria="doc.zoomOut">−</button>
+            <span id="zoom-label">${t('doc.fitWidth')}</span>
+            <button class="text-button" data-zoom="in" data-i18n-aria="doc.zoomIn">＋</button>
+            <button class="text-button" data-zoom="fit" data-i18n="doc.fitWidth"></button>
           </span>
         </footer>
         <input type="file" id="insert-input" accept=".pdf,.png,.jpg,.jpeg,.bmp,.webp,.tif,.tiff" hidden>
       </div>`;
     root = view.querySelector('.doc-shell');
+    applyTranslations(root);
 
     $('#undo-btn', root).addEventListener('click', () => history_('undo'));
     $('#redo-btn', root).addEventListener('click', () => history_('redo'));
@@ -202,21 +216,21 @@ export function renderDoc(view, id) {
   function renderHeader() {
     $('#doc-name', root).textContent = info.name;
     const parts = [kindLabel(info.name)];
-    if (info.page_count) parts.push(`${info.page_count} 页`);
+    if (info.page_count) parts.push(t('common.pages', { n: info.page_count }));
     parts.push(formatBytes(info.size));
-    if (info.modified) parts.push(`已修改 · ${info.version_label}`);
+    if (info.modified) parts.push(t('doc.modified', { what: verLabel(info.version_label) }));
     $('#doc-meta', root).textContent = parts.join(' · ');
     const undo = $('#undo-btn', root);
     const redo = $('#redo-btn', root);
     undo.disabled = !info.can_undo || busy;
     redo.disabled = !info.can_redo || busy;
-    undo.title = info.can_undo ? `撤销「${info.undo_label}」 (Ctrl+Z)` : '没有可以撤销的操作';
-    redo.title = info.can_redo ? `重做「${info.redo_label}」 (Ctrl+Y)` : '没有可以重做的操作';
+    undo.title = info.can_undo ? t('doc.undoTitle', { what: verLabel(info.undo_label) }) : t('doc.nothingToUndo');
+    redo.title = info.can_redo ? t('doc.redoTitle', { what: verLabel(info.redo_label) }) : t('doc.nothingToRedo');
     const save = $('#save-btn', root);
     save.href = `/api/doc/${info.id}/file?v=${info.rev}`;
     save.setAttribute('download', info.name);
-    save.textContent = info.modified ? '下载修改版' : '下载';
-    document.title = `${info.name} · 办公助手`;
+    save.textContent = info.modified ? t('doc.downloadModified') : t('common.download');
+    document.title = `${info.name} · Froffice`;
   }
 
   function targetPages() {
@@ -240,8 +254,8 @@ export function renderDoc(view, id) {
     const pageTab = tab.items.some((it) => ['rotate-left', 'delete'].includes(it.act));
     $('#ribbon-target', root).innerHTML = pageTab && info.kind === 'pdf'
       ? (selected.size
-        ? html`作用于已选 <strong>${selected.size}</strong> 页 <button class="text-button" id="clear-sel">取消选择</button>`
-        : html`作用于当前第 <strong>${current}</strong> 页 · 在左侧点选多页`)
+        ? html`${t('doc.targetSelected', { n: `<strong>${selected.size}</strong>` })} <button class="text-button" id="clear-sel">${t('doc.clearSelection')}</button>`
+        : html`${t('doc.targetCurrent', { n: `<strong>${current}</strong>` })}`)
       : '';
     const clr = $('#clear-sel', root);
     if (clr) clr.addEventListener('click', () => { selected.clear(); syncSelection(); });
@@ -250,27 +264,27 @@ export function renderDoc(view, id) {
   function renderBanner() {
     const el = $('#doc-banner', root);
     if (info.encrypted) {
-      el.innerHTML = html`<div class="doc-banner warn"><span>这个 PDF 有打开密码，输入密码后才能查看和处理。</span>
-        <form class="inline-controls" id="unlock-form"><input type="password" id="unlock-pw" placeholder="打开密码" autocomplete="off">
-        <button class="dock-primary small">打开</button></form>
-        <button class="text-button" id="go-recover">忘记密码？</button></div>`;
+      el.innerHTML = html`<div class="doc-banner warn"><span>${t('doc.encrypted')}</span>
+        <form class="inline-controls" id="unlock-form"><input type="password" id="unlock-pw" placeholder="${t('doc.passwordPlaceholder')}" autocomplete="off">
+        <button class="dock-primary small">${t('common.open')}</button></form>
+        <button class="text-button" id="go-recover">${t('doc.forgotPassword')}</button></div>`;
       $('#unlock-form', root).addEventListener('submit', async (e) => {
         e.preventDefault();
         const pw = $('#unlock-pw', root).value;
         if (!pw) return;
-        await mutate(() => ApiClient.postJson(`/api/doc/${info.id}/unlock`, { password: pw }), '已移除打开密码，下载的文件不再需要密码');
+        await mutate(() => ApiClient.postJson(`/api/doc/${info.id}/unlock`, { password: pw }), t('doc.unlocked'));
       });
       $('#go-recover', root).addEventListener('click', () => handOffTo('recover-password'));
     } else if (info.scanned) {
       const all = info.scanned_pages >= info.page_count;
       el.innerHTML = html`<div class="doc-banner"><span>${all
-        ? '<strong>这是扫描件</strong>，页面是图片，文字不能选择、复制和搜索。点「识别文字」后就可以了，转 Word 也会自动识别。'
-        : `<strong>有 ${info.scanned_pages} 页是扫描图片</strong>，这些页的文字不能选择和搜索，可以先识别。`}</span>
-        <button class="dock-primary small" id="banner-ocr">识别文字</button></div>`;
+        ? t('doc.scannedAll')
+        : t('doc.scannedSome', { n: info.scanned_pages })}</span>
+        <button class="dock-primary small" id="banner-ocr">${t('doc.btn.ocr')}</button></div>`;
       $('#banner-ocr', root).addEventListener('click', () => runItem({ act: 'ocr' }));
     } else if (info.kind === 'office' && info.preview_error) {
-      el.innerHTML = html`<div class="doc-banner"><span>本机没有可用的 Office 转换引擎，无法显示原版式，下面显示的是文档文字。安装 LibreOffice、Office 或 WPS 后可预览。</span>
-        <a class="text-button" href="#/settings">查看引擎</a></div>`;
+      el.innerHTML = html`<div class="doc-banner"><span>${t('doc.noEngine')}</span>
+        <a class="text-button" href="#/settings">${t('doc.viewEngines')}</a></div>`;
     } else {
       el.innerHTML = '';
     }
@@ -287,11 +301,11 @@ export function renderDoc(view, id) {
     el.hidden = !hasPages || info.page_count < 2 && info.kind !== 'pdf';
     if (el.hidden) return;
     el.innerHTML = info.pages.map((p, i) => html`
-      <button type="button" class="doc-thumb" data-page="${i + 1}" ${info.editable_pages ? 'draggable="true"' : ''} aria-label="第 ${i + 1} 页">
+      <button type="button" class="doc-thumb" data-page="${i + 1}" ${info.editable_pages ? 'draggable="true"' : ''} aria-label="${t('common.pageN', { n: i + 1 })}">
         <span class="doc-thumb-img" style="aspect-ratio:${p.w}/${p.h}"><img src="${pageSrc(i, 200)}" alt="" loading="lazy" draggable="false"></span>
         <span class="doc-thumb-no">${i + 1}</span>
       </button>`).join('') + (info.editable_pages
-      ? '<p class="doc-thumb-hint">Ctrl/Shift 多选<br>拖动调整顺序<br>Delete 删除</p>' : '');
+      ? `<p class="doc-thumb-hint">${t('doc.thumbHint')}</p>` : '');
     syncSelection();
   }
 
@@ -303,7 +317,7 @@ export function renderDoc(view, id) {
       b.setAttribute('aria-pressed', selected.has(n));
     });
     $$('.doc-page', root).forEach((p) => p.classList.toggle('selected', selected.has(Number(p.dataset.page))));
-    if (info.page_count) $('#status-page', root).textContent = `第 ${current} / ${info.page_count} 页${selected.size ? ` · 已选 ${selected.size} 页` : ''}`;
+    if (info.page_count) $('#status-page', root).textContent = t('doc.statusPage', { cur: current, n: info.page_count }) + (selected.size ? ` · ${t('doc.statusSelected', { n: selected.size })}` : '');
     renderRibbonTarget();
   }
 
@@ -395,24 +409,24 @@ export function renderDoc(view, id) {
     const canvas = $('#doc-canvas', root);
     if (!info.page_count) {
       if (info.encrypted) {
-        canvas.innerHTML = '<div class="doc-placeholder">⚿<p>输入密码后显示页面</p></div>';
+        canvas.innerHTML = `<div class="doc-placeholder">⚿<p>${t('doc.enterPassword')}</p></div>`;
         return;
       }
-      canvas.innerHTML = '<div class="doc-text-view"><p class="muted">正在读取文字…</p></div>';
+      canvas.innerHTML = `<div class="doc-text-view"><p class="muted">${t('doc.readingText')}</p></div>`;
       ApiClient.request(`/api/doc/${info.id}/text`).then((res) => {
         const text = res.pages.map((p) => p.text).join('\n\n');
-        canvas.innerHTML = `<pre class="doc-text-view">${escapeHtml(text) || '<span class="muted">没有读到文字</span>'}</pre>`;
+        canvas.innerHTML = `<pre class="doc-text-view">${escapeHtml(text) || `<span class="muted">${t('doc.noText')}</span>`}</pre>`;
       }).catch((err) => { canvas.innerHTML = `<div class="doc-placeholder">${escapeHtml(err.message)}</div>`; });
       return;
     }
     const tools = info.editable_pages || info.kind === 'image';
     canvas.innerHTML = info.pages.map((p, i) => html`
       <div class="doc-page" data-page="${i + 1}" style="aspect-ratio:${p.w}/${p.h};background-image:url('${pageSrc(i, 200)}')">
-        <img alt="第 ${i + 1} 页" loading="lazy" draggable="false">
+        <img alt="${t('common.pageN', { n: i + 1 })}" loading="lazy" draggable="false">
         ${tools ? html`<div class="page-tools">
-          <button type="button" data-page-act="rotate-left" title="向左转">↺</button>
-          <button type="button" data-page-act="rotate-right" title="向右转">↻</button>
-          ${info.editable_pages ? '<button type="button" data-page-act="delete" title="删除这一页">⌫</button>' : ''}
+          <button type="button" data-page-act="rotate-left" title="${t('doc.btn.rotateLeft')}">↺</button>
+          <button type="button" data-page-act="rotate-right" title="${t('doc.btn.rotateRight')}">↻</button>
+          ${info.editable_pages ? `<button type="button" data-page-act="delete" title="${t('doc.deleteThisPage')}">⌫</button>` : ''}
         </div>` : ''}
         ${info.page_count > 1 ? `<span class="page-no">${i + 1}</span>` : ''}
       </div>`).join('');
@@ -424,7 +438,7 @@ export function renderDoc(view, id) {
   function layoutPages() {
     if (disposed || !info || !info.page_count) return;
     const scale = zoom === 'fit' ? fitScale() : zoom;
-    $('#zoom-label', root).textContent = zoom === 'fit' ? `适合宽度 · ${Math.round(scale * 100)}%` : `${Math.round(scale * 100)}%`;
+    $('#zoom-label', root).textContent = zoom === 'fit' ? `${t('doc.fitWidth')} · ${Math.round(scale * 100)}%` : `${Math.round(scale * 100)}%`;
     const dpr = window.devicePixelRatio || 1;
     $$('.doc-page', root).forEach((el, i) => {
       const w = info.pages[i].w * unit() * scale;
@@ -501,7 +515,7 @@ export function renderDoc(view, id) {
     if (on && text) $('#ribbon-target', root).innerHTML = `<span class="busy-text">${escapeHtml(text)}</span>`;
   }
 
-  async function mutate(request, okText, busyText = '正在处理…') {
+  async function mutate(request, okText, busyText = t('common.working')) {
     if (busy) return null;
     setBusy(true, busyText);
     try {
@@ -513,10 +527,10 @@ export function renderDoc(view, id) {
       if (!tabs.some((t) => t.id === activeTab)) activeTab = tabs[0].id;
       if (current > info.page_count) current = Math.max(1, info.page_count);
       for (const n of [...selected]) if (n > info.page_count) selected.delete(n);
-      if (sizeChanged && res.message && /删除/.test(res.message)) selected.clear();
+      if (sizeChanged && res.message && res.message.key === 'delete') selected.clear();
       busy = false;
       renderAll();
-      if (okText || res.message) toast(okText || `${res.message} · 可按 Ctrl+Z 撤销`);
+      if (okText || res.message) toast(okText || t('doc.undoable', { msg: verLabel(res.message) }));
       return res;
     } catch (err) {
       toast(err.message, 'error');
@@ -530,12 +544,12 @@ export function renderDoc(view, id) {
 
   function pageOp(body) {
     return mutate(() => ApiClient.postJson(`/api/doc/${info.id}/pages`, { pages: [], ...body }), null,
-      body.op === 'move' ? '正在调整顺序…' : '正在处理页面…');
+      body.op === 'move' ? t('doc.busyMove') : t('doc.busyPages'));
   }
 
   function history_(dir) {
     return mutate(() => ApiClient.request(`/api/doc/${info.id}/${dir}`, { method: 'POST' }),
-      dir === 'undo' ? `已撤销「${info.undo_label}」` : `已重做「${info.redo_label}」`);
+      dir === 'undo' ? t('doc.undone', { what: verLabel(info.undo_label) }) : t('doc.redone', { what: verLabel(info.redo_label) }));
   }
 
   async function onInsertFile(e) {
@@ -545,7 +559,7 @@ export function renderDoc(view, id) {
     const fd = new FormData();
     fd.append('file', file);
     fd.append('at', String(current));
-    await mutate(() => ApiClient.upload(`/api/doc/${info.id}/insert`, fd), null, `正在插入「${file.name}」…`);
+    await mutate(() => ApiClient.upload(`/api/doc/${info.id}/insert`, fd), null, t('doc.busyInsert', { name: file.name }));
   }
 
   /* ---------- 功能区按钮 ---------- */
@@ -569,10 +583,10 @@ export function renderDoc(view, id) {
   }
 
   async function extractPages(pages) {
-    setBusy(true, '正在提取页面…');
+    setBusy(true, t('doc.busyExtract'));
     try {
       const res = await ApiClient.postJson(`/api/doc/${info.id}/extract`, { op: 'extract', pages });
-      addResult({ title: res.filename, info: `提取了第 ${pages.join('、')} 页，当前文档不变`, filename: res.filename, toolName: '提取页面' });
+      addResult({ title: res.filename, info: () => t('doc.extracted', { pages: pages.join(', ') }), filename: res.filename });
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -583,13 +597,13 @@ export function renderDoc(view, id) {
   async function ocrDoc() {
     if (info.kind !== 'pdf') return showPanel({ type: 'text' });
     if (!info.scanned) {
-      toast('这个 PDF 已经有文字层，可以直接选择文字；在右侧查看全部文字');
+      toast(t('doc.hasTextLayer'));
       return showPanel({ type: 'text' });
     }
     const res = await mutate(() => ApiClient.request(`/api/doc/${info.id}/ocr`, { method: 'POST' }), null,
-      `正在识别文字（${info.scanned_pages} 页，每页约 2–4 秒）…`);
+      t('doc.busyOcr', { n: info.scanned_pages }));
     if (res) {
-      toast(`${res.message}。现在文字可以选择和搜索了，下载的 PDF 也带文字层`);
+      toast(t('doc.ocrFinished', { msg: verLabel(res.message) }));
       showPanel({ type: 'text' });
     }
   }
@@ -620,12 +634,12 @@ export function renderDoc(view, id) {
     el.hidden = false;
     if (wasHidden) requestAnimationFrame(layoutPages);
     const head = (title, sub = '') => html`<div class="panel-top"><div><h3>${title}</h3>${sub ? `<small>${sub}</small>` : ''}</div>
-      <button class="icon-button" data-close-panel aria-label="关闭面板">×</button></div>`;
+      <button class="icon-button" data-close-panel aria-label="${t('doc.closePanel')}">×</button></div>`;
     if (panel.type === 'tool') renderToolPanel(el, head);
     else if (panel.type === 'text') renderTextPanel(el, head);
     else if (panel.type === 'ai') renderAiPanel(el, head);
     else if (panel.type === 'results') {
-      el.innerHTML = head('处理结果', '结果文件保留 2 小时') + '<ul class="result-list" id="panel-results"></ul>';
+      el.innerHTML = head(t('doc.results'), t('doc.resultsKept')) + '<ul class="result-list" id="panel-results"></ul>';
       renderResults();
     }
     $('[data-close-panel]', el)?.addEventListener('click', () => { panel = null; renderPanel(); });
@@ -637,21 +651,21 @@ export function renderDoc(view, id) {
     const fields = tool.fields || [];
     el.innerHTML = html`${head(tool.name, tool.desc)}
       ${tool.note ? `<p class="info-card">${tool.note}</p>` : ''}
-      ${tool.id === 'pdf-to-word' && info.scanned ? '<p class="info-card warn">这是扫描件，「自动判断」会识别文字后再生成 Word。</p>' : ''}
+      ${tool.id === 'pdf-to-word' && info.scanned ? `<p class="info-card warn">${t('doc.scannedWordHint')}</p>` : ''}
       ${fields.length ? html`<form id="panel-form" class="panel-form" onsubmit="return false">
         ${fields.filter((f) => !f.advanced).map(fieldHtml).join('')}
-        ${fields.some((f) => f.advanced) ? html`<details class="advanced"><summary>更多设置</summary>${fields.filter((f) => f.advanced).map(fieldHtml).join('')}</details>` : ''}
+        ${fields.some((f) => f.advanced) ? html`<details class="advanced"><summary>${t('common.moreSettings')}</summary>${fields.filter((f) => f.advanced).map(fieldHtml).join('')}</details>` : ''}
       </form>` : ''}
       <button class="dock-primary panel-run" id="panel-run">${escapeHtml(runLabel(tool))}</button>
-      <div class="panel-sub">本次结果</div>
+      <div class="panel-sub">${t('doc.thisSession')}</div>
       <ul class="result-list" id="panel-results"></ul>`;
     $('#panel-run', el).addEventListener('click', () => runTool(tool));
     renderResults();
   }
 
   function runLabel(tool) {
-    if (tool.group === 'from-pdf' || tool.id === 'office-to-pdf' || tool.id === 'images-to-pdf') return '开始转换';
-    return `开始${tool.name.replace(/^(PDF|设置|添加)/, '').slice(0, 6) || '处理'}`;
+    if (tool.group === 'from-pdf' || tool.id === 'office-to-pdf' || tool.id === 'images-to-pdf') return t('doc.runConvert');
+    return t('doc.runTool');
   }
 
   async function runTool(tool) {
@@ -665,17 +679,16 @@ export function renderDoc(view, id) {
     }
     const btn = $('#panel-run', root);
     btn.disabled = true;
-    btn.textContent = '处理中…';
-    setBusy(true, `正在${tool.name}…`);
+    btn.textContent = t('common.working');
+    setBusy(true, t('doc.busyTool', { tool: tool.name }));
     try {
       const file = await docFile(info);
       const fd = new FormData();
       fd.append(tool.mode === 'many' ? (tool.fileField || 'files') : 'file', file);
       Object.entries(values).forEach(([k, v]) => fd.append(k, v));
       const res = await ApiClient.upload(tool.endpoint, fd);
-      const text = tool.info ? tool.info(res) : '处理完成';
-      addResult({ title: res.filename, info: text, filename: res.filename, tool, toolName: tool.name });
-      history.add({ tool: tool.id, toolName: tool.name, input: info.name, filename: res.filename, info: text });
+      addResult({ title: res.filename, info: () => (tool.info ? tool.info(res) : t('common.done')), filename: res.filename, tool });
+      history.add({ tool: tool.id, toolName: tool.name, input: info.name, filename: res.filename, info: tool.info ? tool.info(res) : t('common.done') });
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -694,14 +707,14 @@ export function renderDoc(view, id) {
     results.unshift(r);
     if (!panel || panel.type === 'text' || panel.type === 'ai') showPanel({ type: 'results' });
     else renderResults();
-    toast(`完成：${r.info}`);
+    toast(t('doc.finished', { info: text(r.info) }));
   }
 
   function renderResults() {
     const list = $('#panel-results', root);
     if (!list) return;
     if (!results.length) {
-      list.innerHTML = '<li class="muted">还没有结果。</li>';
+      list.innerHTML = `<li class="muted">${t('doc.noResults')}</li>`;
       return;
     }
     list.innerHTML = results.map((r, i) => {
@@ -709,12 +722,12 @@ export function renderDoc(view, id) {
       const canReplace = r.tool && r.tool.replaceable && ext === info.ext;
       return html`<li class="result-row ok">
         <div class="result-main"><strong title="${escapeHtml(r.title)}">${escapeHtml(r.title)}</strong>
-          <small class="result-status">${escapeHtml(r.info)}</small></div>
+          <small class="result-status">${escapeHtml(text(r.info))}</small></div>
         <div class="result-actions">
-          ${canReplace ? `<button type="button" class="dock-primary small" data-apply="${i}">替换当前文档</button>` : ''}
-          ${VIEWABLE.includes(ext) ? `<button type="button" class="${canReplace ? 'quiet-button' : 'dock-primary'} small" data-open-output="${escapeHtml(r.filename)}">打开</button>` : ''}
-          <a class="quiet-button small" href="${outputUrl(r.filename)}" download="${escapeHtml(r.filename)}">下载</a>
-          ${canPreview(r.filename) && !VIEWABLE.includes(ext) ? `<button type="button" class="quiet-button small" data-preview="${escapeHtml(r.filename)}">预览</button>` : ''}
+          ${canReplace ? `<button type="button" class="dock-primary small" data-apply="${i}">${t('doc.replace')}</button>` : ''}
+          ${VIEWABLE.includes(ext) ? `<button type="button" class="${canReplace ? 'quiet-button' : 'dock-primary'} small" data-open-output="${escapeHtml(r.filename)}">${t('common.open')}</button>` : ''}
+          <a class="quiet-button small" href="${outputUrl(r.filename)}" download="${escapeHtml(r.filename)}">${t('common.download')}</a>
+          ${canPreview(r.filename) && !VIEWABLE.includes(ext) ? `<button type="button" class="quiet-button small" data-preview="${escapeHtml(r.filename)}">${t('common.preview')}</button>` : ''}
         </div></li>`;
     }).join('');
   }
@@ -723,8 +736,8 @@ export function renderDoc(view, id) {
     const apply = e.target.closest('[data-apply]');
     if (apply) {
       const r = results[Number(apply.dataset.apply)];
-      await mutate(() => ApiClient.postJson(`/api/doc/${info.id}/apply`, { filename: r.filename, label: r.toolName || '应用处理结果' }),
-        `已替换为「${r.toolName}」的结果 · 可按 Ctrl+Z 撤销`);
+      await mutate(() => ApiClient.postJson(`/api/doc/${info.id}/apply`, { filename: r.filename, tool: r.tool ? r.tool.id : '' }),
+        t('doc.replaced', { tool: r.tool ? r.tool.name : t('ver.result') }));
       return;
     }
     const open = e.target.closest('[data-open-output]');
@@ -740,25 +753,28 @@ export function renderDoc(view, id) {
 
   /* 文字面板 */
   async function renderTextPanel(el, head) {
-    el.innerHTML = html`${head(info.kind === 'image' ? '识别文字' : '文档文字')}
+    el.innerHTML = html`${head(info.kind === 'image' ? t('doc.btn.ocr') : t('doc.docText'))}
       <div id="text-body"><div class="progress-track"><div class="progress-fill indeterminate"></div></div>
-      <p class="muted">${info.kind === 'image' ? '正在识别，通常几秒钟…' : '正在读取…'}</p></div>`;
+      <p class="muted">${info.kind === 'image' ? t('doc.recognizing') : t('doc.readingText')}</p></div>`;
     try {
-      const res = await ApiClient.request(`/api/doc/${info.id}/text${info.kind === 'image' ? '?ocr=1' : ''}`);
+      const cached = textCache && textCache.rev === info.rev ? textCache : null;
+      const res = cached ? cached.res : await ApiClient.request(`/api/doc/${info.id}/text${info.kind === 'image' ? '?ocr=1' : ''}`);
+      if (!cached) textCache = { rev: info.rev, res, edited: null };
       if (!panel || panel.type !== 'text') return;
       const body = $('#text-body', root);
       const missing = res.pages.filter((p) => p.scanned).length;
-      const text = res.pages.map((p) => (res.pages.length > 1 ? `【第 ${p.page} 页】\n` : '') + (p.text || (p.scanned ? '（扫描页，尚未识别）' : ''))).join('\n\n');
+      const text = res.pages.map((p) => (res.pages.length > 1 ? `${t('doc.pageHeader', { n: p.page })}\n` : '') + (p.text || (p.scanned ? t('doc.scannedPagePending') : ''))).join('\n\n');
       body.innerHTML = html`
-        ${missing ? html`<div class="info-card warn">${missing} 页是扫描图片，还没有文字。
-          <button class="dock-primary small" id="text-ocr">识别文字</button></div>` : ''}
-        <textarea class="ocr-text panel-text" id="panel-text" spellcheck="false">${escapeHtml(text)}</textarea>
+        ${missing ? html`<div class="info-card warn">${t('doc.missingText', { n: missing })}
+          <button class="dock-primary small" id="text-ocr">${t('doc.btn.ocr')}</button></div>` : ''}
+        <textarea class="ocr-text panel-text" id="panel-text" spellcheck="false">${escapeHtml(textCache.edited ?? text)}</textarea>
         <div class="result-actions">
-          <button class="dock-primary small" id="text-docx">导出 Word</button>
-          <button class="quiet-button small" id="text-copy">复制全文</button>
-          <button class="quiet-button small" id="text-ai">交给 AI</button>
+          <button class="dock-primary small" id="text-docx">${t('common.exportWord')}</button>
+          <button class="quiet-button small" id="text-copy">${t('common.copyAll')}</button>
+          <button class="quiet-button small" id="text-ai">${t('common.sendToAi')}</button>
         </div>
-        ${res.engine ? `<p class="muted">识别引擎：${escapeHtml(res.engine)}，可以直接在框里修改后再导出</p>` : ''}`;
+        ${res.engine ? `<p class="muted">${escapeHtml(t('doc.engineNote', { engine: res.engine }))}</p>` : ''}`;
+      $('#panel-text', body).addEventListener('input', (ev) => { textCache.edited = ev.target.value; });
       $('#text-ocr', body)?.addEventListener('click', () => ocrDoc());
       $('#text-copy', body).addEventListener('click', () => copyText($('#panel-text', body).value));
       $('#text-ai', body).addEventListener('click', () => showPanel({ type: 'ai' }));
@@ -767,7 +783,7 @@ export function renderDoc(view, id) {
         try {
           const title = info.name.replace(/\.[^.]+$/, '');
           const r = await ApiClient.postJson('/api/system/export-docx', { title, content: $('#panel-text', body).value });
-          addResult({ title: r.filename, info: '文字已导出为 Word', filename: r.filename, toolName: '导出 Word' });
+          addResult({ title: r.filename, info: () => t('doc.textExported'), filename: r.filename });
         } catch (err) {
           toast(err.message, 'error');
         } finally {
@@ -781,17 +797,31 @@ export function renderDoc(view, id) {
   }
 
   /* AI 面板 */
+  function showAiAnswer(out, res) {
+    out.innerHTML = html`<div class="md-body">${renderMarkdown(res.answer)}</div>
+      ${res.truncated ? `<p class="muted">${t('doc.aiTruncated', { n: res.used_chars })}</p>` : ''}
+      <div class="result-actions"><button class="quiet-button small" id="ai-copy">${t('common.copy')}</button>
+      <button class="quiet-button small" id="ai-docx">${t('common.exportWord')}</button></div>`;
+    $('#ai-copy', out).addEventListener('click', () => copyText(res.answer));
+    $('#ai-docx', out).addEventListener('click', async () => {
+      try {
+        const r = await ApiClient.postJson('/api/system/export-docx', { title: `${info.name} · ${t(`ai.task.${res.task}`)}`, content: res.answer });
+        addResult({ title: r.filename, info: () => t('doc.aiExported'), filename: r.filename });
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
   function renderAiPanel(el, head) {
     const ai = state.capabilities && state.capabilities.ai;
     const ready = ai && ai.ready;
-    el.innerHTML = html`${head('AI 助手', ready ? `模型：${escapeHtml(ai.model)}${ai.is_local ? ' · 本机' : ' · 在线'}` : '')}
-      ${ready ? '' : '<div class="info-card warn">还没有配置 AI。到「设置 → AI 接口」接入本机 Ollama / LM Studio 或在线模型后即可使用。<a class="text-button" href="#/settings">去设置</a></div>'}
-      ${ready && !ai.is_local ? '<p class="info-card warn">当前是在线模型，文档文字会发送到该服务。</p>' : ''}
-      <fieldset class="mode-switch ai-tasks" aria-label="AI 任务">${AI_TASKS.map(([v, t], i) => html`
-        <label><input type="radio" name="ai-task" value="${v}" ${i === 0 ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>
-      <select id="ai-lang" hidden>${['英文', '中文（简体）', '日文', '韩文', '法文', '德文'].map((l) => `<option>${l}</option>`).join('')}</select>
-      <textarea id="ai-q" rows="3" placeholder="想问这份文档什么？例如：需要我办理哪些事项？" hidden></textarea>
-      <button class="dock-primary panel-run" id="ai-run" ${ready ? '' : 'disabled'}>开始</button>
+    el.innerHTML = html`${head(t('doc.btn.ai'), ready ? escapeHtml(t('doc.aiModel', { model: ai.model, where: ai.is_local ? t('ai.local') : t('ai.remote') })) : '')}
+      ${ready ? '' : `<div class="info-card warn">${t('doc.aiNotConfigured')}<a class="text-button" href="#/settings">${t('doc.goSettings')}</a></div>`}
+      ${ready && !ai.is_local ? `<p class="info-card warn">${t('doc.aiRemote')}</p>` : ''}
+      <fieldset class="mode-switch ai-tasks" aria-label="${t('ai.whatToDo')}">${AI_TASKS.map((v, i) => html`
+        <label><input type="radio" name="ai-task" value="${v}" ${i === 0 ? 'checked' : ''}><span>${t(`doc.aiTask.${v}`)}</span></label>`).join('')}</fieldset>
+      <select id="ai-lang" hidden>${TARGET_LANGS.map((l) => `<option>${t(`ai.lang.${l}`)}</option>`).join('')}</select>
+      <textarea id="ai-q" rows="3" placeholder="${t('doc.aiQuestionPlaceholder')}" hidden></textarea>
+      <button class="dock-primary panel-run" id="ai-run" ${ready ? '' : 'disabled'}>${t('ai.runShort')}</button>
       <div id="ai-answer"></div>`;
     const sync = () => {
       const task = $('input[name="ai-task"]:checked', el).value;
@@ -799,32 +829,24 @@ export function renderDoc(view, id) {
       $('#ai-q', el).hidden = task !== 'ask';
     };
     $('.ai-tasks', el).addEventListener('change', sync);
+    if (aiLast) showAiAnswer($('#ai-answer', el), aiLast);
     $('#ai-run', el).addEventListener('click', async () => {
       const task = $('input[name="ai-task"]:checked', el).value;
       const question = $('#ai-q', el).value.trim();
-      if (task === 'ask' && !question) { toast('请先写下你的问题', 'warn'); return; }
+      if (task === 'ask' && !question) { toast(t('ai.needQuestion'), 'warn'); return; }
       const btn = $('#ai-run', el);
       const out = $('#ai-answer', el);
       btn.disabled = true;
-      out.innerHTML = '<div class="progress-track"><div class="progress-fill indeterminate"></div></div><p class="muted">AI 正在读文档…扫描件会先识别文字</p>';
+      out.innerHTML = `<div class="progress-track"><div class="progress-fill indeterminate"></div></div><p class="muted">${t('doc.aiThinking')}</p>`;
       try {
         const fd = new FormData();
         fd.append('file', await docFile(info));
         fd.append('task', task);
         if (question) fd.append('question', question);
         fd.append('target_lang', $('#ai-lang', el).value);
-        const res = await ApiClient.upload('/api/ai/run', fd);
-        out.innerHTML = html`<div class="md-body">${renderMarkdown(res.answer)}</div>
-          ${res.truncated ? `<p class="muted">文档较长，只读取了前 ${res.used_chars} 字</p>` : ''}
-          <div class="result-actions"><button class="quiet-button small" id="ai-copy">复制</button>
-          <button class="quiet-button small" id="ai-docx">导出 Word</button></div>`;
-        $('#ai-copy', out).addEventListener('click', () => copyText(res.answer));
-        $('#ai-docx', out).addEventListener('click', async () => {
-          try {
-            const r = await ApiClient.postJson('/api/system/export-docx', { title: `${info.name} · ${res.label}`, content: res.answer });
-            addResult({ title: r.filename, info: `AI ${res.label}已导出为 Word`, filename: r.filename, toolName: 'AI' });
-          } catch (err) { toast(err.message, 'error'); }
-        });
+        fd.append('reply_lang', replyLang());
+        aiLast = await ApiClient.upload('/api/ai/run', fd);
+        showAiAnswer(out, aiLast);
       } catch (err) {
         out.innerHTML = `<p class="error-card">${escapeHtml(err.message)}</p>`;
       } finally {
@@ -858,13 +880,20 @@ export function renderDoc(view, id) {
   window.addEventListener('resize', onResize);
   const onCaps = () => { if (info) { renderRibbon(); if (panel && panel.type === 'ai') renderPanel(); } };
   window.addEventListener('capabilities', onCaps);
+  // 切换语言：原地重绘，不丢选中页、缩放、面板和结果
+  const offLang = onLanguageChange(() => {
+    if (!info) return;
+    tabs = ribbonFor(info);
+    renderAll();
+  });
 
   return () => {
     disposed = true;
     view.classList.remove('is-doc');
-    document.title = '办公助手 · 本地离线';
+    document.title = 'Froffice';
     document.removeEventListener('keydown', onKey);
     view.removeEventListener('click', onViewClick);
+    offLang();
     window.removeEventListener('resize', onResize);
     window.removeEventListener('capabilities', onCaps);
   };

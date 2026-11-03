@@ -3,12 +3,14 @@
  * 统一后端请求与异常交互客户端
  */
 
+import { t } from '../i18n/index.js';
+
 export class ApiClient {
   static async request(url, options = {}) {
     try {
       const response = await fetch(url, options);
       if (!response.ok) {
-        let errMessage = `请求失败 (${response.status})`;
+        let errMessage = t('err.request', { status: response.status });
         try {
           const errData = await response.json();
           if (errData && errData.detail) {

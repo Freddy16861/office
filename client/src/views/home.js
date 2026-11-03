@@ -4,11 +4,12 @@
  */
 
 import { GROUPS, TOOLS, TOOL_MAP, IMAGES, kindLabel, extOf } from '../tools.js';
-import { state, handOff, history, recentDocs } from '../state.js';
+import { state, handOff, takePending, history, recentDocs } from '../state.js';
 import { $, $$, html, toast, bindDropzone, renderFileList } from '../ui.js';
 import { ApiClient } from '../utils/api-client.js';
 import { openDocument, openOutput } from '../docs.js';
 import { escapeHtml } from '../utils/file-helper.js';
+import { t } from '../i18n/index.js';
 
 export function toolHref(tool) {
   return tool.route ? `#/${tool.route}` : `#/tool/${tool.id}`;
@@ -26,29 +27,29 @@ function toolCard(tool) {
       <span class="tool-icon" aria-hidden="true">${tool.icon}</span>
       <span class="tool-text">
         <strong>${tool.name}</strong>
-        <small>${off ? '需要安装 LibreOffice、Office 或 WPS' : tool.desc}</small>
+        <small>${off ? t('tools.needEngine') : tool.desc}</small>
       </span>
     </a>`;
 }
 
 function renderGrid(container, query = '') {
   const q = query.trim().toLowerCase();
-  const match = (t) => !q || (t.name + t.desc + t.accept.join(' ')).toLowerCase().includes(q);
-  const groups = GROUPS.map((g) => ({ g, tools: TOOLS.filter((t) => t.group === g.id && match(t)) })).filter((x) => x.tools.length);
+  const match = (tool) => !q || (tool.name + tool.desc + tool.accept.join(' ')).toLowerCase().includes(q);
+  const groups = GROUPS.map((g) => ({ g, tools: TOOLS.filter((tool) => tool.group === g.id && match(tool)) })).filter((x) => x.tools.length);
   container.innerHTML = groups.length ? groups.map(({ g, tools }) => html`
     <section class="tool-group">
       <div class="tool-group-head"><h3>${g.name}</h3><span>${g.desc}</span></div>
       <div class="tool-grid">${tools.map(toolCard).join('')}</div>
     </section>`).join('') : html`
-    <div class="empty-state"><span class="empty-icon">⌕</span><div><strong>没有找到「${escapeHtml(query)}」相关的工具</strong>
-    <p>试试“转换”“合并”“密码”“水印”“识别”等关键词。</p></div></div>`;
+    <div class="empty-state"><span class="empty-icon">⌕</span><div><strong>${escapeHtml(t('tools.noMatch', { q: query }))}</strong>
+    <p>${t('tools.noMatchHint')}</p></div></div>`;
 }
 
 export function renderAllTools(view) {
   view.innerHTML = html`
     <div class="page-head">
-      <div><h2>全部工具</h2><p>${TOOLS.length} 个工具，全部在本机处理，文件不会上传到网络。</p></div>
-      <input class="search-input" id="tool-search" type="search" placeholder="搜索工具，例如：合并、密码、Word" aria-label="搜索工具">
+      <div><h2>${t('tools.title')}</h2><p>${t('tools.subtitle', { n: TOOLS.length })}</p></div>
+      <input class="search-input" id="tool-search" type="search" placeholder="${t('tools.search')}" aria-label="${t('tools.searchLabel')}">
     </div>
     <div id="tool-groups"></div>`;
   const grid = $('#tool-groups', view);
@@ -61,30 +62,31 @@ export function renderAllTools(view) {
 }
 
 export function renderHome(view) {
-  const files = [];
+  // 切换语言重绘时，已放入的多个文件会交回来
+  const files = takePending();
   view.innerHTML = html`
     <div class="home-intro">
-      <div class="eyebrow">LOCAL OFFICE ASSISTANT</div>
-      <h1>打开文件，<br>在文档上直接处理。</h1>
-      <p>旋转、删页、排序、识别文字、转 Word、加密、AI 解读……打开后上方就是对应的操作，不用再到处找入口。</p>
+      <div class="eyebrow">FROFFICE</div>
+      <h1>${t('home.title1')}<br>${t('home.title2')}</h1>
+      <p>${t('home.lead')}</p>
     </div>
 
     <section class="studio-panel home-drop">
       <div class="dropzone large" id="home-dropzone">
         <span class="dropzone-icon">⇣</span>
-        <strong>拖入或点击打开文件</strong>
-        <small>PDF、Word、Excel、PPT、WPS、图片、文本 · 放入多个文件可以合并或比对</small>
+        <strong>${t('home.drop')}</strong>
+        <small>${t('home.dropHint')}</small>
       </div>
       <div id="home-multi"></div>
     </section>
 
     <section class="home-section" id="recent-section" hidden>
-      <div class="section-heading"><h2>最近打开</h2><span class="muted">保留 24 小时，修改记录可以撤销</span></div>
+      <div class="section-heading"><h2>${t('home.recent')}</h2><span class="muted">${t('home.recentHint')}</span></div>
       <ul class="recent-list" id="recent-list"></ul>
     </section>
 
     <section class="home-section">
-      <div class="section-heading"><h2>常用工具</h2><a class="text-button" href="#/tools">全部 ${TOOLS.length} 个工具 →</a></div>
+      <div class="section-heading"><h2>${t('home.popular')}</h2><a class="text-button" href="#/tools">${t('home.allTools', { n: TOOLS.length })}</a></div>
       <div class="tool-grid" id="home-popular"></div>
     </section>`;
 
@@ -100,8 +102,8 @@ export function renderHome(view) {
       <li><a class="recent-row" href="#/doc/${d.id}">
         <span class="file-kind">${kindLabel(d.name)}</span>
         <span class="file-name">${escapeHtml(d.name)}</span>
-        <span class="file-size">${d.pages ? `${d.pages} 页 · ` : ''}${timeAgo(d.time)}</span>
-      </a><button class="text-button" data-forget="${d.id}" aria-label="从列表移除">×</button></li>`).join('');
+        <span class="file-size">${d.pages ? `${t('common.pages', { n: d.pages })} · ` : ''}${timeAgo(d.time)}</span>
+      </a><button class="text-button" data-forget="${d.id}" aria-label="${t('home.forget')}">×</button></li>`).join('');
   };
   renderRecent();
   $('#recent-list', view).addEventListener('click', (e) => {
@@ -115,13 +117,13 @@ export function renderHome(view) {
 
   async function openOne(file) {
     zone.classList.add('is-loading');
-    zone.querySelector('strong').textContent = `正在打开「${file.name}」…`;
+    zone.querySelector('strong').textContent = t('home.opening', { name: file.name });
     try {
       await openDocument(file);
     } catch (err) {
       toast(err.message, 'error');
       zone.classList.remove('is-loading');
-      zone.querySelector('strong').textContent = '拖入或点击打开文件';
+      zone.querySelector('strong').textContent = t('home.drop');
     }
   }
 
@@ -131,15 +133,15 @@ export function renderHome(view) {
     const allPdf = exts.every((e) => e === '.pdf');
     const allImg = exts.every((e) => IMAGES.includes(e));
     const options = [];
-    if (allPdf) options.push(['merge', '⧉', '合并成一个 PDF', '按下面的顺序拼接，然后打开']);
-    if (allImg) options.push(['images-to-pdf', '⊞', '合成一个 PDF', '每张图片一页，然后打开']);
-    if (files.length === 2) options.push(['compare', '⇄', '比对两份文件', '逐行找出新增、删除和修改']);
-    options.push(['open-all', '↗', '逐个打开', '先打开第一个，其余在「最近打开」里']);
+    if (allPdf) options.push(['merge', '⧉']);
+    if (allImg) options.push(['images-to-pdf', '⊞']);
+    if (files.length === 2) options.push(['compare', '⇄']);
+    options.push(['open-all', '↗']);
     multi.innerHTML = html`
       <ul class="file-list" id="home-files"></ul>
-      <div class="suggest-head">放入了 ${files.length} 个文件，要怎么处理？</div>
-      <div class="chip-row">${options.map(([id, icon, name, desc], i) => html`
-        <button class="suggest-chip${i === 0 ? ' primary' : ''}" data-multi="${id}" title="${desc}"><span aria-hidden="true">${icon}</span>${name}</button>`).join('')}
+      <div class="suggest-head">${t('home.multiHead', { n: files.length })}</div>
+      <div class="chip-row">${options.map(([id, icon], i) => html`
+        <button class="suggest-chip${i === 0 ? ' primary' : ''}" data-multi="${id}" title="${t(`home.multi.${id}.desc`)}"><span aria-hidden="true">${icon}</span>${t(`home.multi.${id}`)}</button>`).join('')}
       </div>`;
     renderFileList($('#home-files', multi), files, { sortable: true, onChange: refresh });
   };
@@ -154,7 +156,7 @@ export function renderHome(view) {
       return;
     }
     $$('[data-multi]', multi).forEach((x) => { x.disabled = true; });
-    b.textContent = '处理中…';
+    b.textContent = t('common.working');
     try {
       if (act === 'open-all') {
         // 后面的先打开，最后打开第一个并进入阅读器
@@ -170,7 +172,7 @@ export function renderHome(view) {
       const fd = new FormData();
       files.forEach((f) => fd.append(tool.fileField || 'files', f));
       const res = await ApiClient.upload(tool.endpoint, fd);
-      history.add({ tool: tool.id, toolName: tool.name, input: `${files[0].name} 等 ${files.length} 个文件`, filename: res.filename, info: tool.info(res) });
+      history.add({ tool: tool.id, toolName: tool.name, input: t('home.manyFiles', { name: files[0].name, n: files.length }), filename: res.filename, info: tool.info(res) });
       await openOutput(res.filename);
     } catch (err) {
       toast(err.message, 'error');
@@ -188,20 +190,22 @@ export function renderHome(view) {
       refresh();
     },
   });
+  refresh();
 
   const onCaps = () => renderPopular();
   window.addEventListener('capabilities', onCaps);
   window.addEventListener('docs-changed', renderRecent);
   return () => {
+    if (state.keepInputs && files.length) handOff(files);
     window.removeEventListener('capabilities', onCaps);
     window.removeEventListener('docs-changed', renderRecent);
   };
 }
 
-function timeAgo(t) {
-  const m = Math.round((Date.now() - t) / 60000);
-  if (m < 1) return '刚刚';
-  if (m < 60) return `${m} 分钟前`;
+function timeAgo(time) {
+  const m = Math.round((Date.now() - time) / 60000);
+  if (m < 1) return t('time.justNow');
+  if (m < 60) return t('time.minutes', { n: m });
   const h = Math.round(m / 60);
-  return h < 24 ? `${h} 小时前` : `${Math.round(h / 24)} 天前`;
+  return h < 24 ? t('time.hours', { n: h }) : t('time.days', { n: Math.round(h / 24) });
 }

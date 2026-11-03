@@ -152,7 +152,9 @@ class AIService:
         return cls.chat([{"role": "user", "content": "请只回复“连接成功”四个字。"}], conf=conf, require_enabled=False)
 
     @classmethod
-    def run_task(cls, task: str, text: str, question: str = "", target_lang: str = "英文") -> Dict[str, Any]:
+    def run_task(cls, task: str, text: str, question: str = "", target_lang: str = "英文",
+                 reply_lang: str = "zh") -> Dict[str, Any]:
+        """reply_lang：界面语言为英文时传 en，回答也用英文（翻译任务按目标语言输出，不受影响）"""
         if task not in TASKS:
             raise AIInputError(f"未知任务：{task}")
         if task in ("ask", "custom") and not question.strip():
@@ -166,7 +168,10 @@ class AIService:
         body = text[:limit]
         spec = TASKS[task]
         prompt = spec["prompt"].format(text=body, question=question.strip(), target_lang=target_lang or "英文")
-        answer = cls.chat([{"role": "user", "content": prompt}], system=spec["system"], conf=conf)
+        system = spec["system"]
+        if reply_lang == "en" and task != "translate":
+            system += "\nWrite your entire answer in English, even if the document is in another language."
+        answer = cls.chat([{"role": "user", "content": prompt}], system=system, conf=conf)
         return {
             "task": task,
             "label": spec["label"],

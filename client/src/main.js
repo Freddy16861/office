@@ -15,11 +15,13 @@ import { renderDoc } from './views/doc.js';
 import { renderAi } from './views/ai.js';
 import { renderHistory } from './views/history.js';
 import { renderSettings } from './views/settings.js';
+import { t, applyTranslations, onLanguageChange, createLanguageSelect } from './i18n/index.js';
 
 const view = $('#view');
 let cleanup = null;
 
 function route() {
+  document.title = 'Froffice';
   const hash = location.hash.replace(/^#\/?/, '');
   const [name, arg] = hash.split('/');
   if (typeof cleanup === 'function') cleanup();
@@ -71,15 +73,21 @@ function initTheme() {
   });
 }
 
-async function checkHealth() {
+let online = null;
+
+function renderServiceStatus() {
   const el = $('#service-status');
-  let online = false;
+  el.textContent = online === null ? t('service.connecting') : online ? t('service.online') : t('service.offline');
+  el.classList.toggle('online', Boolean(online));
+}
+
+async function checkHealth() {
+  online = false;
   try {
     await ApiClient.request('/api/health');
     online = true;
   } catch (_) {}
-  el.textContent = online ? '本地服务在线' : '服务未连接，正在重试…';
-  el.classList.toggle('online', online);
+  renderServiceStatus();
   // 断线时更快重试，在线时低频检查
   setTimeout(checkHealth, online ? 30000 : 5000);
 }
@@ -90,6 +98,21 @@ export async function loadCapabilities() {
     window.dispatchEvent(new CustomEvent('capabilities', { detail: state.capabilities }));
   } catch (_) {}
 }
+
+/* 语言：侧栏下拉框临时切换；阅读器自己原地重绘，其他页面重新渲染（工具页保留已选文件） */
+$('#side-tools').prepend(createLanguageSelect());
+applyTranslations(document);
+renderServiceStatus();
+onLanguageChange(() => {
+  renderServiceStatus();
+  if (location.hash.startsWith('#/doc/')) return;
+  state.keepInputs = true;
+  try {
+    route();
+  } finally {
+    state.keepInputs = false;
+  }
+});
 
 initTheme();
 checkHealth();

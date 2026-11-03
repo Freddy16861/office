@@ -5,6 +5,7 @@
 
 import { escapeHtml, formatBytes } from './utils/file-helper.js';
 import { extOf, kindLabel } from './tools.js';
+import { t } from './i18n/index.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -37,7 +38,7 @@ export function outputUrl(filename, inline = false) {
 
 export async function fetchAsFile(filename) {
   const res = await fetch(outputUrl(filename));
-  if (!res.ok) throw new Error('成果文件已被清理（保留 2 小时），请重新处理');
+  if (!res.ok) throw new Error(t('err.outputGone'));
   const blob = await res.blob();
   return new File([blob], filename, { type: blob.type });
 }
@@ -59,8 +60,8 @@ export function openPreview({ file, filename }) {
     <div class="preview-head">
       <div><span class="tag">${kindLabel(name)}</span> <strong>${escapeHtml(name)}</strong></div>
       <div class="preview-actions">
-        <a class="quiet-button" href="${src}" target="_blank" rel="noopener">新窗口打开 ↗</a>
-        <button class="icon-button" data-close aria-label="关闭预览">×</button>
+        <a class="quiet-button" href="${src}" target="_blank" rel="noopener">${t('common.openNewWindow')}</a>
+        <button class="icon-button" data-close aria-label="${t('common.closePreview')}">×</button>
       </div>
     </div>
     <div class="preview-body">${isImg
@@ -91,7 +92,7 @@ export function bindDropzone(zone, { accept = [], multiple = true, onFiles }) {
     if (!accept.length) return files;
     const ok = files.filter((f) => accept.includes(extOf(f.name)));
     const skipped = files.length - ok.length;
-    if (skipped) toast(`已跳过 ${skipped} 个不支持的文件，这里支持 ${accept.slice(0, 6).join(' ')}${accept.length > 6 ? ' 等' : ''}`, 'warn');
+    if (skipped) toast(t('drop.skipped', { n: skipped, exts: accept.slice(0, 6).join(' ') + (accept.length > 6 ? ' …' : '') }), 'warn');
     return ok;
   };
 
@@ -123,14 +124,14 @@ export function renderFileList(container, files, { sortable = false, onChange } 
   }
   container.innerHTML = files.map((f, i) => html`
     <li class="file-row" data-idx="${i}" ${sortable ? 'draggable="true"' : ''}>
-      ${sortable ? `<span class="file-order" title="拖动调整顺序">${i + 1}</span>` : `<span class="file-kind">${kindLabel(f.name)}</span>`}
+      ${sortable ? `<span class="file-order" title="${t('files.dragHint')}">${i + 1}</span>` : `<span class="file-kind">${kindLabel(f.name)}</span>`}
       <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
       <span class="file-size">${formatBytes(f.size)}</span>
       <span class="file-actions">
-        ${sortable ? `<button class="text-button" data-act="up" aria-label="上移" ${i === 0 ? 'disabled' : ''}>↑</button>
-        <button class="text-button" data-act="down" aria-label="下移" ${i === files.length - 1 ? 'disabled' : ''}>↓</button>` : ''}
-        ${canPreview(f.name) ? '<button class="text-button" data-act="preview">预览</button>' : ''}
-        <button class="text-button danger" data-act="remove" aria-label="移除">移除</button>
+        ${sortable ? `<button class="text-button" data-act="up" aria-label="${t('files.up')}" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button class="text-button" data-act="down" aria-label="${t('files.down')}" ${i === files.length - 1 ? 'disabled' : ''}>↓</button>` : ''}
+        ${canPreview(f.name) ? `<button class="text-button" data-act="preview">${t('common.preview')}</button>` : ''}
+        <button class="text-button danger" data-act="remove">${t('files.remove')}</button>
       </span>
     </li>`).join('');
 
@@ -239,8 +240,8 @@ export function kindTag(name) {
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    toast('已复制到剪贴板');
+    toast(t('common.copied'));
   } catch (_) {
-    toast('复制失败，请手动选择文字复制', 'warn');
+    toast(t('common.copyFailed'), 'warn');
   }
 }

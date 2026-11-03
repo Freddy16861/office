@@ -4,27 +4,27 @@
  */
 
 import { IMAGES, TEXT_DOCS } from '../tools.js';
-import { state, takePending, history } from '../state.js';
+import { state, handOff, takePending, history } from '../state.js';
 import { ApiClient } from '../utils/api-client.js';
 import { escapeHtml } from '../utils/file-helper.js';
 import { $, $$, html, toast, bindDropzone, renderFileList, renderMarkdown, copyText, outputUrl } from '../ui.js';
+import { t, getLanguage } from '../i18n/index.js';
 
 const ACCEPT = [...TEXT_DOCS, ...IMAGES];
 
-const TASKS = [
-  ['summarize', '全文摘要', '主旨 + 关键要点 + 重要数字日期'],
-  ['extract', '提取关键信息', '合同/公文的当事方、金额、期限、风险'],
-  ['translate', '翻译', '保留段落结构，翻译成指定语言'],
-  ['polish', '润色改写', '更通顺专业，并说明改了什么'],
-  ['ask', '针对文档提问', '只依据文档回答，并指出出处'],
-  ['custom', '自定义指令', '写下你想让它怎么处理'],
-];
+const TASKS = ['summarize', 'extract', 'translate', 'polish', 'ask', 'custom'];
+export const TARGET_LANGS = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'fr', 'de', 'es', 'ru', 'ar'];
+
+/** 回答语言跟随界面：英文界面让模型用英文回答 */
+export function replyLang() {
+  return getLanguage() === 'en' ? 'en' : 'zh';
+}
 
 export function renderAi(view) {
   view.innerHTML = html`
     <div class="page-head">
-      <div><h2>AI 助手</h2><p>让大模型读文档：摘要、翻译、润色、提取合同要点、针对内容提问。</p></div>
-      <span class="ai-status" id="ai-status">正在读取 AI 配置…</span>
+      <div><h2>${t('nav.ai')}</h2><p>${t('ai.lead')}</p></div>
+      <span class="ai-status" id="ai-status">${t('ai.loadingConfig')}</span>
     </div>
     <div id="ai-banner"></div>
 
@@ -32,38 +32,38 @@ export function renderAi(view) {
       <div class="tool-main">
         <section class="studio-panel">
           <div class="panel-heading">
-            <div class="section-title"><span class="section-number">01</span><h3>内容来源</h3></div>
-            <fieldset class="mode-switch compact" aria-label="内容来源">
-              <label><input type="radio" name="src" value="file" checked><span>文件</span></label>
-              <label><input type="radio" name="src" value="text"><span>粘贴文字</span></label>
+            <div class="section-title"><span class="section-number">01</span><h3>${t('ai.source')}</h3></div>
+            <fieldset class="mode-switch compact" aria-label="${t('ai.source')}">
+              <label><input type="radio" name="src" value="file" checked><span>${t('ai.srcFile')}</span></label>
+              <label><input type="radio" name="src" value="text"><span>${t('ai.srcText')}</span></label>
             </fieldset>
           </div>
           <div id="src-file">
-            <div class="dropzone" id="ai-dropzone"><span class="dropzone-icon">⇣</span><strong>拖入或点击选择一个文件</strong>
-              <small>PDF、Word、Excel、PPT、文本；图片和扫描件会先自动识别文字</small></div>
+            <div class="dropzone" id="ai-dropzone"><span class="dropzone-icon">⇣</span><strong>${t('ai.drop')}</strong>
+              <small>${t('ai.dropHint')}</small></div>
             <ul class="file-list" id="ai-files"></ul>
           </div>
           <div id="src-text" hidden>
-            <textarea id="ai-text" rows="8" placeholder="把要处理的文字粘贴到这里…"></textarea>
+            <textarea id="ai-text" rows="8" placeholder="${t('ai.pastePlaceholder')}"></textarea>
           </div>
         </section>
 
         <section class="studio-panel">
-          <div class="panel-heading"><div class="section-title"><span class="section-number">02</span><h3>要做什么</h3></div></div>
-          <div class="task-grid" role="radiogroup" aria-label="AI 任务">
-            ${TASKS.map(([id, name, desc], i) => html`
+          <div class="panel-heading"><div class="section-title"><span class="section-number">02</span><h3>${t('ai.whatToDo')}</h3></div></div>
+          <div class="task-grid" role="radiogroup" aria-label="${t('ai.whatToDo')}">
+            ${TASKS.map((id, i) => html`
               <label class="task-card"><input type="radio" name="task" value="${id}" ${i === 0 ? 'checked' : ''}>
-                <span><strong>${name}</strong><small>${desc}</small></span></label>`).join('')}
+                <span><strong>${t(`ai.task.${id}`)}</strong><small>${t(`ai.task.${id}.desc`)}</small></span></label>`).join('')}
           </div>
           <div class="setting-row" id="lang-row" hidden>
-            <label class="field-label" for="ai-lang">翻译成</label>
+            <label class="field-label" for="ai-lang">${t('ai.translateTo')}</label>
             <select id="ai-lang">
-              ${['英文', '中文（简体）', '中文（繁体）', '日文', '韩文', '法文', '德文', '西班牙文', '俄文', '阿拉伯文'].map((l) => `<option>${l}</option>`).join('')}
+              ${TARGET_LANGS.map((l) => `<option>${t(`ai.lang.${l}`)}</option>`).join('')}
             </select>
           </div>
           <div id="question-row" hidden>
-            <label class="field-label" for="ai-question" id="question-label">你的问题</label>
-            <textarea id="ai-question" rows="3" placeholder="例如：这份合同的付款节点有哪些？"></textarea>
+            <label class="field-label" for="ai-question" id="question-label">${t('ai.question')}</label>
+            <textarea id="ai-question" rows="3" placeholder="${t('ai.questionPlaceholder')}"></textarea>
           </div>
         </section>
       </div>
@@ -71,20 +71,20 @@ export function renderAi(view) {
       <aside class="tool-side">
         <section class="studio-panel ai-result-panel">
           <div class="panel-heading">
-            <div class="section-title"><span class="section-number">03</span><h3>回答</h3></div>
+            <div class="section-title"><span class="section-number">03</span><h3>${t('ai.answer')}</h3></div>
             <span class="panel-caption" id="ai-meta"></span>
           </div>
           <div id="ai-result">
-            <div class="empty-state small"><span class="empty-icon">✦</span><div><strong>回答会出现在这里。</strong>
-              <p>可以复制、导出 Word，或者接着追问。</p></div></div>
+            <div class="empty-state small"><span class="empty-icon">✦</span><div><strong>${t('ai.answerEmpty')}</strong>
+              <p>${t('ai.answerEmptyHint')}</p></div></div>
           </div>
         </section>
       </aside>
     </div>
 
     <div class="dock">
-      <div class="dock-summary"><strong id="dock-title">放入文件或粘贴文字</strong><small id="dock-sub">文档较长时会按设置里的字数上限截取</small></div>
-      <button class="dock-primary" id="ai-run" disabled>开始 →</button>
+      <div class="dock-summary"><strong id="dock-title">${t('ai.dockEmpty')}</strong><small id="dock-sub">${t('ai.dockSub')}</small></div>
+      <button class="dock-primary" id="ai-run" disabled>${t('ai.run')}</button>
     </div>`;
 
   const files = [];
@@ -106,14 +106,15 @@ export function renderAi(view) {
   }
 
   function update() {
-    const t = task();
-    $('#lang-row', view).hidden = t !== 'translate';
-    $('#question-row', view).hidden = !['ask', 'custom'].includes(t);
-    $('#question-label', view).textContent = t === 'custom' ? '你的指令' : '你的问题';
-    $('#ai-question', view).placeholder = t === 'custom' ? '例如：把这份通知改写成适合发在工作群里的简短消息' : '例如：这份合同的付款节点有哪些？';
+    const tk = task();
+    $('#lang-row', view).hidden = tk !== 'translate';
+    $('#question-row', view).hidden = !['ask', 'custom'].includes(tk);
+    $('#question-label', view).textContent = tk === 'custom' ? t('ai.instruction') : t('ai.question');
+    $('#ai-question', view).placeholder = tk === 'custom' ? t('ai.instructionPlaceholder') : t('ai.questionPlaceholder');
     const hasInput = src() === 'file' ? files.length > 0 : textEl.value.trim().length > 0;
     runBtn.disabled = busy || !ready || !hasInput;
-    $('#dock-title', view).textContent = !ready ? 'AI 尚未配置' : hasInput ? (src() === 'file' ? files[0].name : `已粘贴 ${textEl.value.trim().length} 字`) : '放入文件或粘贴文字';
+    $('#dock-title', view).textContent = !ready ? t('ai.notConfigured') : hasInput
+      ? (src() === 'file' ? files[0].name : t('ai.pastedChars', { n: textEl.value.trim().length })) : t('ai.dockEmpty');
   }
 
   $$('input[name="src"]', view).forEach((r) => r.addEventListener('change', () => setSource(r.value)));
@@ -142,14 +143,14 @@ export function renderAi(view) {
       ready = Boolean(config.enabled && config.model && config.base_url);
       const statusEl = $('#ai-status', view);
       statusEl.className = `service-status ${ready ? 'online' : ''}`;
-      statusEl.textContent = ready ? `${config.model}${config.is_local ? ' · 本机' : ' · 远程'}` : '未配置';
+      statusEl.textContent = ready ? `${config.model} · ${config.is_local ? t('ai.local') : t('ai.remote')}` : t('ai.notConfiguredShort');
       $('#ai-banner', view).innerHTML = !ready ? html`
-        <div class="info-card warn"><strong>还没有接入 AI 模型。</strong>
-          推荐在本机安装 Ollama 并下载一个模型（如 qwen2.5），文档不出本机；也可以接入 DeepSeek、通义千问、OpenAI、Claude 等在线接口。
-          <a class="text-button" href="#/settings">去设置 AI 接口 →</a></div>`
-        : !config.is_local ? html`<div class="info-card warn">当前使用的是远程 AI 接口（${escapeHtml(config.base_url)}），处理时文档文字会发送到该服务。涉密文件请改用本机模型。</div>` : '';
+        <div class="info-card warn"><strong>${t('ai.noModelTitle')}</strong>
+          ${t('ai.noModelText')}
+          <a class="text-button" href="#/settings">${t('ai.goSettings')}</a></div>`
+        : !config.is_local ? html`<div class="info-card warn">${escapeHtml(t('ai.remoteWarn', { url: config.base_url }))}</div>` : '';
     } catch (err) {
-      $('#ai-status', view).textContent = '读取配置失败';
+      $('#ai-status', view).textContent = t('ai.configFailed');
     }
     update();
   }
@@ -157,14 +158,14 @@ export function renderAi(view) {
 
   function showAnswer(res, sourceName) {
     lastAnswer = res.answer;
-    $('#ai-meta', view).textContent = `${res.label} · ${res.model}`;
+    $('#ai-meta', view).textContent = `${t(`ai.task.${res.task}`)} · ${res.model}`;
     resultEl.innerHTML = html`
-      ${res.truncated ? `<p class="info-card warn">文档共 ${res.input_chars} 字，超过上限，只处理了前 ${res.used_chars} 字。可在「设置 → AI 接口」调大上限。</p>` : ''}
+      ${res.truncated ? `<p class="info-card warn">${t('ai.truncated', { total: res.input_chars, used: res.used_chars })}</p>` : ''}
       <article class="md-body">${renderMarkdown(res.answer)}</article>
       <div class="result-actions">
-        <button type="button" class="dock-primary small" data-act="docx">导出 Word</button>
-        <button type="button" class="quiet-button small" data-act="copy">复制</button>
-        <button type="button" class="quiet-button small" data-act="follow">接着追问</button>
+        <button type="button" class="dock-primary small" data-act="docx">${t('common.exportWord')}</button>
+        <button type="button" class="quiet-button small" data-act="copy">${t('common.copy')}</button>
+        <button type="button" class="quiet-button small" data-act="follow">${t('ai.followUp')}</button>
       </div>`;
     resultEl.dataset.source = sourceName;
   }
@@ -184,7 +185,7 @@ export function renderAi(view) {
     try {
       const title = `${(resultEl.dataset.source || 'AI').replace(/\.[^.]+$/, '')} ${$('#ai-meta', view).textContent.split(' · ')[0]}`;
       const res = await ApiClient.postJson('/api/system/export-docx', { title, content: lastAnswer });
-      history.add({ tool: 'ai', toolName: 'AI 助手', input: resultEl.dataset.source, filename: res.filename, info: '导出 Word' });
+      history.add({ tool: 'ai', toolName: t('nav.ai'), input: resultEl.dataset.source, filename: res.filename, info: t('common.exportWord') });
       const a = document.createElement('a');
       a.href = outputUrl(res.filename);
       a.download = res.filename;
@@ -197,28 +198,29 @@ export function renderAi(view) {
   });
 
   runBtn.addEventListener('click', async () => {
-    const t = task();
+    const tk = task();
     const question = $('#ai-question', view).value.trim();
-    if (['ask', 'custom'].includes(t) && !question) {
-      toast(t === 'ask' ? '请先写下你的问题' : '请先写下你的指令', 'warn');
+    if (['ask', 'custom'].includes(tk) && !question) {
+      toast(tk === 'ask' ? t('ai.needQuestion') : t('ai.needInstruction'), 'warn');
       return;
     }
     const fd = new FormData();
-    let sourceName = '粘贴的文字';
+    let sourceName = t('ai.pastedText');
     if (src() === 'file') {
       fd.append('file', files[0]);
       sourceName = files[0].name;
     } else {
       fd.append('text', textEl.value);
     }
-    fd.append('task', t);
+    fd.append('task', tk);
     fd.append('question', question);
     fd.append('target_lang', $('#ai-lang', view).value);
+    fd.append('reply_lang', replyLang());
 
     busy = true;
     update();
-    runBtn.textContent = '思考中…';
-    resultEl.innerHTML = '<div class="thinking"><div class="progress-track"><div class="progress-fill indeterminate"></div></div><p>正在读取文档并等待模型回答，长文档可能需要一两分钟…</p></div>';
+    runBtn.textContent = t('ai.thinking');
+    resultEl.innerHTML = `<div class="thinking"><div class="progress-track"><div class="progress-fill indeterminate"></div></div><p>${t('ai.thinkingHint')}</p></div>`;
     try {
       const res = await ApiClient.upload('/api/ai/run', fd);
       showAnswer(res, sourceName);
@@ -226,10 +228,16 @@ export function renderAi(view) {
       resultEl.innerHTML = html`<div class="error-card">${escapeHtml(err.message)}</div>`;
     } finally {
       busy = false;
-      runBtn.textContent = '开始 →';
+      runBtn.textContent = t('ai.run');
       update();
     }
   });
 
-  return null;
+  return () => {
+    // 切换语言重绘时保留已放入的文件和粘贴的文字
+    if (state.keepInputs) {
+      handOff(files);
+      if (src() === 'text') state.pendingText = textEl.value;
+    }
+  };
 }

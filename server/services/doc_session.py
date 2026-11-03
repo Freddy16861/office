@@ -25,6 +25,14 @@ TEXT_EXTS = {".txt", ".md", ".csv", ".json", ".log"}
 MAX_VERSIONS = 30
 
 
+def _label(version: Dict[str, Any]) -> Dict[str, Any]:
+    """版本的操作说明；兼容旧会话里直接存的中文文字"""
+    label = version.get("label")
+    if isinstance(label, dict):
+        return {"key": label.get("key", ""), "vars": label.get("vars", {})}
+    return {"key": "", "vars": {}, "text": label or ""}
+
+
 class DocError(Exception):
     """用户能看懂的错误（400）"""
 
@@ -97,7 +105,7 @@ class DocSession:
         shutil.copyfile(src, folder / first)
         meta = {
             "id": doc_id, "name": Path(name).name, "ext": ext, "kind": kind_of(ext),
-            "versions": [{"file": first, "label": "打开", "time": time.time()}], "cursor": 0,
+            "versions": [{"file": first, "label": {"key": "open"}, "time": time.time()}], "cursor": 0,
             "created": time.time(),
         }
         (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
@@ -126,13 +134,14 @@ class DocSession:
             "size": path.stat().st_size, "version": self.meta["cursor"],
             # 每个版本文件唯一的标识：撤销后再修改时版本序号会重复，页面图片缓存要用它区分
             "rev": Path(self.meta["versions"][self.meta["cursor"]]["file"]).stem,
-            "version_label": self.meta["versions"][self.meta["cursor"]]["label"],
+            # 操作说明是 {"key", "vars"}，由前端按界面语言翻译
+            "version_label": _label(self.meta["versions"][self.meta["cursor"]]),
             "can_undo": self.meta["cursor"] > 0,
             "can_redo": self.meta["cursor"] < len(self.meta["versions"]) - 1,
             "modified": self.meta["cursor"] > 0,
-            "undo_label": self.meta["versions"][self.meta["cursor"]]["label"] if self.meta["cursor"] > 0 else "",
-            "redo_label": (self.meta["versions"][self.meta["cursor"] + 1]["label"]
-                           if self.meta["cursor"] < len(self.meta["versions"]) - 1 else ""),
+            "undo_label": _label(self.meta["versions"][self.meta["cursor"]]) if self.meta["cursor"] > 0 else None,
+            "redo_label": (_label(self.meta["versions"][self.meta["cursor"] + 1])
+                           if self.meta["cursor"] < len(self.meta["versions"]) - 1 else None),
             "pages": [], "page_count": 0, "encrypted": False, "scanned": False, "scanned_pages": 0,
             "editable_pages": False,
         }
@@ -168,7 +177,7 @@ class DocSession:
             n += 1
         return self.dir / f"v{n}{self.ext}"
 
-    def commit(self, new_file: Path, label: str):
+    def commit(self, new_file: Path, label: Dict[str, Any]):
         """把 new_file 作为新版本，丢弃当前之后的重做记录"""
         versions = self.meta["versions"][: self.meta["cursor"] + 1]
         versions.append({"file": new_file.name, "label": label, "time": time.time()})
@@ -198,7 +207,7 @@ class DocSession:
         if self.kind == "office":
             self._make_office_preview()
 
-    def replace_with(self, src: Path, label: str):
+    def replace_with(self, src: Path, label: Dict[str, Any]):
         if src.suffix.lower() != self.ext:
             raise DocError(f"结果是 {src.suffix} 文件，不能替换当前的 {self.ext} 文档，请作为新文档打开")
         dst = self.new_version_path()
@@ -249,30 +258,30 @@ class DocSession:
                 targets = idx or list(range(n))
                 for i in targets:
                     doc[i].set_rotation((doc[i].rotation + angle) % 360)
-                label = f"旋转 {len(targets)} 页" if idx else "旋转全部页面"
+                label = {"key": "rotate", "vars": {"n": len(targets)}} if idx else {"key": "rotateAll"}
             elif op == "delete":
                 if not idx:
                     raise DocError("请先选中要删除的页面")
                 if len(idx) >= n:
                     raise DocError("不能删除全部页面")
                 doc.delete_pages(idx)
-                label = f"删除 {len(idx)} 页"
+                label = {"key": "delete", "vars": {"n": len(idx)}}
             elif op == "move":
                 if not order or sorted(order) != list(range(1, n + 1)):
                     raise DocError("页面顺序无效")
                 doc.select([p - 1 for p in order])
-                label = "调整页面顺序"
+                label = {"key": "move"}
             elif op == "duplicate":
                 if not idx:
                     raise DocError("请先选中要复制的页面")
                 for offset, i in enumerate(idx):
                     doc.fullcopy_page(i + offset, i + offset + 1)
-                label = f"复制 {len(idx)} 页"
+                label = {"key": "duplicate", "vars": {"n": len(idx)}}
             elif op == "insert-blank":
                 pos = min(max(at or n, 0), n)
                 ref = doc[max(pos - 1, 0)].rect
                 doc.new_page(pno=pos, width=ref.width, height=ref.height)
-                label = "插入空白页"
+                label = {"key": "insertBlank"}
             elif op == "insert":
                 if not insert_path:
                     raise DocError("请选择要插入的文件")
@@ -291,7 +300,7 @@ class DocSession:
                         raise DocError("要插入的 PDF 有打开密码")
                     count = len(src)
                     doc.insert_pdf(src, start_at=pos)
-                label = f"插入 {count} 页"
+                label = {"key": "insert", "vars": {"n": count}}
             else:
                 raise DocError("不支持的页面操作")
             doc.save(out, garbage=3, deflate=True)
@@ -311,8 +320,9 @@ class DocSession:
             if fmt == "JPEG" and rotated.mode not in ("RGB", "L"):
                 rotated = rotated.convert("RGB")
             rotated.save(out, fmt, quality=95) if fmt else rotated.save(out)
-        self.commit(out, "旋转图片")
-        return "旋转图片"
+        label = {"key": "rotateImage"}
+        self.commit(out, label)
+        return label
 
     def extract_pages(self, pages: List[int], out_path: Path) -> int:
         with pymupdf.open(self.current_path) as doc:
@@ -331,7 +341,7 @@ class DocSession:
             if not doc.authenticate(password):
                 raise DocError("密码不正确")
             doc.save(out, encryption=pymupdf.PDF_ENCRYPT_NONE, garbage=3, deflate=True)
-        self.commit(out, "移除打开密码")
+        self.commit(out, {"key": "unlock"})
 
     # ---------- 文字 ----------
     def page_texts(self, ocr: bool = False) -> Dict[str, Any]:
@@ -363,7 +373,7 @@ class DocSession:
         if not res["pages_recognized"]:
             out.unlink(missing_ok=True)
             raise DocError("每一页都已经有文字层，不需要识别")
-        self.commit(out, "识别文字（OCR）")
+        self.commit(out, {"key": "ocr"})
         return res
 
 

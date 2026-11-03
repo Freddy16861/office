@@ -79,6 +79,7 @@ async def run_task(
     task: str = Form("summarize"),
     question: str = Form(""),
     target_lang: str = Form("英文"),
+    reply_lang: str = Form("zh"),
 ):
     """对上传的文档（或直接粘贴的文字）执行 AI 任务"""
     source = text
@@ -89,7 +90,7 @@ async def run_task(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
     try:
-        return await run_in_threadpool(AIService.run_task, task, source, question, target_lang)
+        return await run_in_threadpool(AIService.run_task, task, source, question, target_lang, reply_lang)
     except AIInputError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except AIError as e:

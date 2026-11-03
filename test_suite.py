@@ -292,7 +292,7 @@ def run_tests():
     info = client.post(f"/api/doc/{did}/pages", json={"op": "move", "order": [2, 1]}).json()
     rev_moved = info["rev"]
     info = client.post(f"/api/doc/{did}/pages", json={"op": "delete", "pages": [2]}).json()
-    assert info["page_count"] == 1 and info["undo_label"] == "删除 1 页"
+    assert info["page_count"] == 1 and info["undo_label"] == {"key": "delete", "vars": {"n": 1}}
     assert client.post(f"/api/doc/{did}/pages", json={"op": "delete", "pages": [1]}).status_code == 400, "不能删光全部页"
     info = client.post(f"/api/doc/{did}/undo").json()
     assert info["page_count"] == 2 and info["can_redo"] and info["rev"] == rev_moved
@@ -305,8 +305,8 @@ def run_tests():
     assert other["page_count"] == 2 and other["id"] != did
     with open(pdf1_path, "rb") as f:
         wm = client.post("/api/pdf/watermark/add", files={"file": ("x.pdf", f)}, data={"text": "样张"}).json()
-    info = client.post(f"/api/doc/{did}/apply", json={"filename": wm["filename"], "label": "添加水印"}).json()
-    assert info["page_count"] == 1 and info["version_label"] == "添加水印"
+    info = client.post(f"/api/doc/{did}/apply", json={"filename": wm["filename"], "tool": "add-watermark"}).json()
+    assert info["page_count"] == 1 and info["version_label"] == {"key": "apply", "vars": {"tool": "add-watermark"}}
     texts = client.get(f"/api/doc/{did}/text").json()["pages"]
     assert "Purchase Order" in texts[0]["text"]
     file_res = client.get(f"/api/doc/{did}/file")
@@ -317,7 +317,7 @@ def run_tests():
         sinfo = client.post("/api/doc/open", files={"file": ("scan.pdf", f)}).json()
     assert sinfo["scanned"]
     sinfo = client.post(f"/api/doc/{sinfo['id']}/ocr").json()
-    assert not sinfo["scanned"] and "摆正" in sinfo["message"], sinfo
+    assert not sinfo["scanned"] and sinfo["message"]["vars"]["straightened"] == 1, sinfo
     # 图片：旋转 + 识别
     with open(scan_path, "rb") as f:
         with pymupdf.open(stream=f.read(), filetype="pdf") as d:

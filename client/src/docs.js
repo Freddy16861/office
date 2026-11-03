@@ -6,6 +6,7 @@
 import { ApiClient } from './utils/api-client.js';
 import { recentDocs } from './state.js';
 import { toast } from './ui.js';
+import { t } from './i18n/index.js';
 
 export async function openDocument(file) {
   const fd = new FormData();
@@ -41,7 +42,7 @@ export function bindOpenOutput(container) {
 /** 当前文档的文件（交给各个工具接口处理） */
 export async function docFile(info) {
   const res = await fetch(`/api/doc/${info.id}/file`);
-  if (!res.ok) throw new Error('文档已关闭或已过期，请重新打开');
+  if (!res.ok) throw new Error(t('err.docGone'));
   const blob = await res.blob();
   return new File([blob], info.name, { type: blob.type });
 }

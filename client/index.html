@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-layout="workbench">
+<html lang="en" data-layout="workbench">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>办公助手 · 本地离线</title>
+  <title>Froffice</title>
   <script>
     // 最先设置主题，避免刷新时闪烁
     try {
@@ -18,20 +18,26 @@
       <div>
         <a class="side-brand" href="#/">
           <span class="brand-mark">F.</span>
-          <span class="side-brand-text"><strong>办公助手</strong><small>本地离线 · 文件不出本机</small></span>
+          <span class="side-brand-text">
+            <strong>Froffice</strong>
+            <span class="brand-tagline" data-i18n="brand.tagline"></span>
+            <small data-i18n="brand.offline"></small>
+          </span>
         </a>
-        <nav class="side-nav" aria-label="主导航">
-          <a class="nav" href="#/" data-route="home"><i>⌂</i><span>工作台</span></a>
-          <a class="nav" href="#/" data-route="doc" id="doc-nav" hidden><i>▤</i><span>文档</span></a>
-          <a class="nav" href="#/tools" data-route="tools"><i>▦</i><span>全部工具</span></a>
-          <a class="nav" href="#/ai" data-route="ai"><i>✦</i><span>AI 助手</span></a>
-          <a class="nav" href="#/history" data-route="history"><i>☰</i><span>处理记录</span><em class="nav-count" id="history-count" hidden></em></a>
-          <a class="nav" href="#/settings" data-route="settings"><i>⚙</i><span>设置</span></a>
+        <nav class="side-nav" data-i18n-aria="nav.main">
+          <a class="nav" href="#/" data-route="home" data-i18n-title="nav.home"><i>⌂</i><span data-i18n="nav.home"></span></a>
+          <a class="nav" href="#/" data-route="doc" id="doc-nav" hidden data-i18n-title="nav.doc"><i>▤</i><span data-i18n="nav.doc"></span></a>
+          <a class="nav" href="#/tools" data-route="tools" data-i18n-title="nav.tools"><i>▦</i><span data-i18n="nav.tools"></span></a>
+          <a class="nav" href="#/ai" data-route="ai" data-i18n-title="nav.ai"><i>✦</i><span data-i18n="nav.ai"></span></a>
+          <a class="nav" href="#/history" data-route="history" data-i18n-title="nav.history"><i>☰</i><span data-i18n="nav.history"></span><em class="nav-count" id="history-count" hidden></em></a>
+          <a class="nav" href="#/settings" data-route="settings" data-i18n-title="nav.settings"><i>⚙</i><span data-i18n="nav.settings"></span></a>
         </nav>
       </div>
       <div class="side-foot">
-        <span class="service-status" id="service-status">正在连接服务…</span>
-        <button class="side-theme" id="theme-toggle" type="button" title="切换浅色 / 深色">◐</button>
+        <span class="service-status" id="service-status"></span>
+        <span class="side-tools" id="side-tools">
+          <button class="side-theme" id="theme-toggle" type="button" data-i18n-title="nav.theme" data-i18n-aria="nav.theme">◐</button>
+        </span>
       </div>
     </aside>
     <main class="main" id="view" tabindex="-1"></main>

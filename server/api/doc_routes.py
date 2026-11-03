@@ -148,7 +148,7 @@ def doc_redo(doc_id: str):
 
 class ApplyBody(BaseModel):
     filename: str
-    label: str = "应用处理结果"
+    tool: str = ""  # 产生结果的工具 id，用于撤销 / 重做时显示
 
 
 @router.post("/{doc_id}/apply")
@@ -157,7 +157,7 @@ def doc_apply(doc_id: str, body: ApplyBody):
     src = StorageManager.find_file(body.filename)
     if not src:
         raise HTTPException(status_code=404, detail="结果文件已被清理，请重新处理")
-    s, _ = _run(doc_id, lambda s: s.replace_with(src, body.label[:30]))
+    s, _ = _run(doc_id, lambda s: s.replace_with(src, {"key": "apply", "vars": {"tool": body.tool[:40]}}))
     return s.info()
 
 
@@ -185,7 +185,6 @@ def doc_text(doc_id: str, ocr: bool = False):
 def doc_ocr(doc_id: str):
     """给扫描件加可搜索文字层（作为新版本，可撤销）"""
     s, res = _run(doc_id, lambda s: s.make_searchable())
-    msg = f"识别了 {res['pages_recognized']} 页，共 {res['char_count']} 个字"
-    if res.get("pages_straightened"):
-        msg += f"，并自动摆正了 {res['pages_straightened']} 页"
+    msg = {"key": "ocrDone", "vars": {"pages": res["pages_recognized"], "chars": res["char_count"],
+                                      "straightened": res.get("pages_straightened", 0)}}
     return {**s.info(), "message": msg}

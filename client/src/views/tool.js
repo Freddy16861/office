@@ -14,16 +14,17 @@ import {
   canPreview, parsePages, formatPages, copyText,
 } from '../ui.js';
 import { toolHref } from './home.js';
+import { t } from '../i18n/index.js';
 
 export function fieldHtml(f) {
   const id = `f-${f.name}`;
-  const label = html`<label class="field-label" for="${id}">${f.label}${f.required ? '' : '<em>可选</em>'}${f.hint ? `<small>${f.hint}</small>` : ''}</label>`;
+  const label = html`<label class="field-label" for="${id}">${f.label}${f.required ? '' : `<em>${t('common.optional')}</em>`}${f.hint ? `<small>${f.hint}</small>` : ''}</label>`;
   let control;
   if (f.type === 'segmented') {
-    control = html`<fieldset class="mode-switch" id="${id}" aria-label="${f.label}">${f.options.map(([v, t]) => html`
-      <label><input type="radio" name="${f.name}" value="${v}" ${String(f.default) === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>`;
+    control = html`<fieldset class="mode-switch" id="${id}" aria-label="${f.label}">${f.options.map(([v, label]) => html`
+      <label><input type="radio" name="${f.name}" value="${v}" ${String(f.default) === v ? 'checked' : ''}><span>${label}</span></label>`).join('')}</fieldset>`;
   } else if (f.type === 'select') {
-    control = html`<select id="${id}" name="${f.name}">${f.options.map(([v, t]) => `<option value="${v}" ${String(f.default) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    control = html`<select id="${id}" name="${f.name}">${f.options.map(([v, label]) => `<option value="${v}" ${String(f.default) === v ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   } else {
     const type = f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : 'text';
     control = html`<input id="${id}" name="${f.name}" type="${type}" ${type === 'number' ? 'min="1"' : ''} value="${escapeHtml(f.default ?? '')}"
@@ -34,10 +35,10 @@ export function fieldHtml(f) {
 
 function continueMenu(filename, currentId) {
   const ext = extOf(filename);
-  const next = TOOLS.filter((t) => t.id !== currentId && t.accept.includes(ext) && t.id !== 'compare');
+  const next = TOOLS.filter((x) => x.id !== currentId && x.accept.includes(ext) && x.id !== 'compare');
   if (!next.length) return '';
-  return html`<details class="menu"><summary class="quiet-button small">继续处理 ▾</summary>
-    <div class="menu-list">${next.map((t) => `<button type="button" data-continue="${t.id}" data-file="${escapeHtml(filename)}"><span>${t.icon}</span>${t.name}</button>`).join('')}</div></details>`;
+  return html`<details class="menu"><summary class="quiet-button small">${t('result.continue')}</summary>
+    <div class="menu-list">${next.map((x) => `<button type="button" data-continue="${x.id}" data-file="${escapeHtml(filename)}"><span>${x.icon}</span>${x.name}</button>`).join('')}</div></details>`;
 }
 
 /** 读取工具表单的值，必填项为空时抛出提示 */
@@ -47,7 +48,7 @@ export function collectFields(tool, form) {
   for (const f of tool.fields) {
     const el = form.elements[f.name];
     const v = (el && el.value !== undefined ? el.value : '').toString().trim();
-    if (f.required && !v) throw new Error(`请填写「${f.label}」`);
+    if (f.required && !v) throw new Error(t('err.fieldRequired', { field: f.label }));
     if (v !== '') values[f.name] = v;
   }
   return values;
@@ -56,9 +57,9 @@ export function collectFields(tool, form) {
 export function resultActions(filename, toolId) {
   const viewable = VIEWABLE.includes(extOf(filename));
   return html`
-    ${viewable ? `<button type="button" class="dock-primary small" data-open-output="${escapeHtml(filename)}">打开</button>` : ''}
-    <a class="${viewable ? 'quiet-button' : 'dock-primary'} small" href="${outputUrl(filename)}" download="${escapeHtml(filename)}">下载</a>
-    ${canPreview(filename) && !viewable ? `<button type="button" class="quiet-button small" data-preview="${escapeHtml(filename)}">预览</button>` : ''}
+    ${viewable ? `<button type="button" class="dock-primary small" data-open-output="${escapeHtml(filename)}">${t('common.open')}</button>` : ''}
+    <a class="${viewable ? 'quiet-button' : 'dock-primary'} small" href="${outputUrl(filename)}" download="${escapeHtml(filename)}">${t('common.download')}</a>
+    ${canPreview(filename) && !viewable ? `<button type="button" class="quiet-button small" data-preview="${escapeHtml(filename)}">${t('common.preview')}</button>` : ''}
     ${continueMenu(filename, toolId)}`;
 }
 
@@ -96,8 +97,8 @@ export function bindResultActions(container) {
 export function renderTool(view, id) {
   const tool = TOOL_MAP[id];
   if (!tool) {
-    view.innerHTML = html`<div class="empty-state"><span class="empty-icon">?</span><div><strong>没有这个工具</strong>
-      <p><a class="text-button" href="#/tools">返回全部工具</a></p></div></div>`;
+    view.innerHTML = html`<div class="empty-state"><span class="empty-icon">?</span><div><strong>${t('tool.notFound')}</strong>
+      <p><a class="text-button" href="#/tools">${t('tool.backToAll')}</a></p></div></div>`;
     return null;
   }
   if (tool.route) {
@@ -115,7 +116,7 @@ export function renderTool(view, id) {
   view.innerHTML = html`
     <div class="page-head">
       <div>
-        <a class="back-link" href="#/tools">← 全部工具</a>
+        <a class="back-link" href="#/tools">← ${t('nav.tools')}</a>
         <h2><span class="tool-icon inline" aria-hidden="true">${tool.icon}</span>${tool.name}</h2>
         <p>${tool.desc}</p>
       </div>
@@ -126,22 +127,22 @@ export function renderTool(view, id) {
       <div class="tool-main">
         <section class="studio-panel">
           <div class="panel-heading">
-            <div class="section-title"><span class="section-number">01</span><h3>${isCompare ? '放入两版文件' : '选择文件'}</h3></div>
-            <span class="panel-caption">支持 ${tool.accept.slice(0, 8).join(' ')}${tool.accept.length > 8 ? ' 等' : ''}</span>
+            <div class="section-title"><span class="section-number">01</span><h3>${isCompare ? t('tool.compareFiles') : t('tool.chooseFiles')}</h3></div>
+            <span class="panel-caption">${t('tool.supports', { exts: tool.accept.slice(0, 8).join(' ') + (tool.accept.length > 8 ? ' …' : '') })}</span>
           </div>
           ${isCompare ? html`
             <div class="compare-slots">
-              ${['原版', '修改版'].map((t, i) => html`
+              ${[t('tool.original'), t('tool.revised')].map((label, i) => html`
                 <div class="compare-slot">
-                  <div class="slot-label">${t}</div>
-                  <div class="dropzone" data-slot="${i}"><span class="dropzone-icon">⇣</span><strong>放入${t}</strong><small>PDF、Word、Excel、PPT、文本</small></div>
+                  <div class="slot-label">${label}</div>
+                  <div class="dropzone" data-slot="${i}"><span class="dropzone-icon">⇣</span><strong>${t('tool.dropSlot', { slot: label })}</strong><small>${t('tool.compareKinds')}</small></div>
                   <ul class="file-list" data-slot-list="${i}"></ul>
                 </div>`).join('')}
             </div>` : html`
             <div class="dropzone" id="tool-dropzone">
               <span class="dropzone-icon">⇣</span>
-              <strong>拖入或点击选择${many ? '多个' : ''}文件</strong>
-              <small>${many ? '按列表顺序处理，可拖动或用 ↑↓ 调整' : '放入多个文件时会逐个批量处理'}</small>
+              <strong>${many ? t('tool.dropMany') : t('tool.drop')}</strong>
+              <small>${many ? t('tool.dropManyHint') : t('tool.dropBatchHint')}</small>
             </div>
             <ul class="file-list" id="tool-files"></ul>`}
           ${tool.note ? `<p class="info-card">${tool.note}</p>` : ''}
@@ -149,17 +150,17 @@ export function renderTool(view, id) {
 
         ${tool.fields ? html`
         <section class="studio-panel">
-          <div class="panel-heading"><div class="section-title"><span class="section-number">02</span><h3>设置</h3></div></div>
+          <div class="panel-heading"><div class="section-title"><span class="section-number">02</span><h3>${t('tool.settings')}</h3></div></div>
           <form id="tool-options" onsubmit="return false">
             ${basic.map(fieldHtml).join('')}
-            ${advanced.length ? html`<details class="advanced"><summary>更多设置</summary>${advanced.map(fieldHtml).join('')}</details>` : ''}
+            ${advanced.length ? html`<details class="advanced"><summary>${t('common.moreSettings')}</summary>${advanced.map(fieldHtml).join('')}</details>` : ''}
           </form>
         </section>` : ''}
 
         <section class="studio-panel" id="thumb-panel" hidden>
           <div class="panel-heading">
-            <div class="section-title"><span class="section-number">P</span><h3>页面</h3></div>
-            <span class="panel-caption" id="thumb-caption">点击页面即可选中</span>
+            <div class="section-title"><span class="section-number">P</span><h3>${t('tool.pages')}</h3></div>
+            <span class="panel-caption" id="thumb-caption">${t('tool.thumbHint')}</span>
           </div>
           <div class="thumb-grid" id="thumb-grid"></div>
         </section>
@@ -168,19 +169,19 @@ export function renderTool(view, id) {
       <aside class="tool-side">
         <section class="studio-panel">
           <div class="panel-heading">
-            <div class="section-title"><span class="section-number">${tool.fields ? '03' : '02'}</span><h3>结果</h3></div>
-            <button class="text-button" id="clear-results" hidden>清空</button>
+            <div class="section-title"><span class="section-number">${tool.fields ? '03' : '02'}</span><h3>${t('tool.results')}</h3></div>
+            <button class="text-button" id="clear-results" hidden>${t('common.clear')}</button>
           </div>
           <ul class="result-list" id="results"></ul>
           <div class="empty-state small" id="results-empty"><span class="empty-icon">◌</span>
-            <div><strong>准备好就开始。</strong><p>处理完成的文件会出现在这里，可以直接下载、预览，或接着用别的工具处理。</p></div></div>
+            <div><strong>${t('tool.readyTitle')}</strong><p>${t('tool.readyText')}</p></div></div>
         </section>
       </aside>
     </div>
 
     <div class="dock">
-      <div class="dock-summary"><strong id="dock-title">还没有选择文件</strong><small id="dock-sub">成果文件保存在本机临时目录，2 小时后自动清理</small></div>
-      <button class="dock-primary" id="run-btn" disabled>开始处理 →</button>
+      <div class="dock-summary"><strong id="dock-title">${t('tool.noFiles')}</strong><small id="dock-sub">${t('tool.dockSub')}</small></div>
+      <button class="dock-primary" id="run-btn" disabled>${t('tool.run')}</button>
     </div>`;
 
   const files = [];
@@ -201,12 +202,12 @@ export function renderTool(view, id) {
     const caps = state.capabilities;
     const blocked = tool.requires && caps && !caps[tool.requires];
     runBtn.disabled = busy || count < minFiles || blocked;
-    $('#dock-title', view).textContent = blocked ? '本机缺少转换引擎'
-      : count === 0 ? '还没有选择文件'
-      : isCompare ? (count === 2 ? '两版文件已就绪' : '还差一份文件')
-      : many ? `已选 ${count} 个文件${count < minFiles ? `，至少需要 ${minFiles} 个` : ''}`
-      : count > 1 ? `已选 ${count} 个文件，将逐个批量处理` : '已选 1 个文件';
-    if (blocked) $('#dock-sub', view).textContent = '请安装 LibreOffice，或 Microsoft Office / WPS，然后到「设置」里检测';
+    $('#dock-title', view).textContent = blocked ? t('tool.noEngine')
+      : count === 0 ? t('tool.noFiles')
+      : isCompare ? (count === 2 ? t('tool.compareReady') : t('tool.compareOneMore'))
+      : many ? (count < minFiles ? t('tool.manyNeedMore', { n: count, min: minFiles }) : t('tool.manySelected', { n: count }))
+      : count > 1 ? t('tool.batchSelected', { n: count }) : t('tool.oneSelected');
+    if (blocked) $('#dock-sub', view).textContent = t('tool.noEngineHint');
   }
 
   function refreshFiles() {
@@ -236,19 +237,21 @@ export function renderTool(view, id) {
     thumbFile = files[0];
     panel.hidden = false;
     const grid = $('#thumb-grid', view);
-    grid.innerHTML = '<p class="muted">正在生成页面缩略图…</p>';
+    grid.innerHTML = `<p class="muted">${t('tool.thumbLoading')}</p>`;
     try {
       const fd = new FormData();
       fd.append('file', thumbFile);
       const res = await ApiClient.upload('/api/pdf/thumbnails', fd);
       if (thumbFile !== files[0]) return;
-      $('#thumb-caption', view).textContent = `共 ${res.page_count} 页${res.truncated ? `，仅显示前 ${res.pages.length} 页` : ''} · 点击选中`;
+      $('#thumb-caption', view).textContent = res.truncated
+        ? t('tool.thumbCaptionTruncated', { n: res.page_count, shown: res.pages.length })
+        : t('tool.thumbCaption', { n: res.page_count });
       grid.innerHTML = res.pages.map((p) => html`
         <button type="button" class="thumb" data-page="${p.page}" aria-pressed="false">
-          <img src="${p.image}" alt="第 ${p.page} 页" loading="lazy"><span>${p.page}</span></button>`).join('');
+          <img src="${p.image}" alt="${t('common.pageN', { n: p.page })}" loading="lazy"><span>${p.page}</span></button>`).join('');
       syncThumbs();
     } catch (err) {
-      grid.innerHTML = `<p class="muted">无法生成缩略图：${escapeHtml(err.message)}</p>`;
+      grid.innerHTML = `<p class="muted">${escapeHtml(t('tool.thumbFailed', { msg: err.message }))}</p>`;
     }
   }
   function syncThumbs() {
@@ -293,7 +296,7 @@ export function renderTool(view, id) {
   function addRow(title) {
     const li = document.createElement('li');
     li.className = 'result-row running';
-    li.innerHTML = html`<div class="result-main"><strong>${escapeHtml(title)}</strong><small class="result-status">处理中…</small>
+    li.innerHTML = html`<div class="result-main"><strong>${escapeHtml(title)}</strong><small class="result-status">${t('common.working')}</small>
       <div class="progress-track"><div class="progress-fill indeterminate"></div></div></div>`;
     resultsEl.prepend(li);
     showResultsArea();
@@ -304,7 +307,7 @@ export function renderTool(view, id) {
     li.className = 'result-row ok';
     li.innerHTML = html`
       <div class="result-main"><strong title="${escapeHtml(title)}">${escapeHtml(title)}</strong>
-        <small class="result-status">${escapeHtml(info || '处理完成')}</small></div>
+        <small class="result-status">${escapeHtml(info || t('common.done'))}</small></div>
       ${extra}
       ${filename ? `<div class="result-actions">${resultActions(filename, tool.id)}</div>` : ''}`;
   }
@@ -333,37 +336,37 @@ export function renderTool(view, id) {
       if (tool.custom === 'crack') {
         if (res.found) {
           fillRow(li, {
-            title: `找到密码：${res.password}`, filename: res.filename,
-            info: `尝试了 ${res.attempts} 组，用时 ${res.elapsed_seconds} 秒，已生成免密副本`,
-            extra: `<button type="button" class="text-button" data-copy="${escapeHtml(res.password)}">复制密码</button>`,
+            title: t('crack.found', { pw: res.password }), filename: res.filename,
+            info: t('crack.foundInfo', { n: res.attempts, s: res.elapsed_seconds }),
+            extra: `<button type="button" class="text-button" data-copy="${escapeHtml(res.password)}">${t('crack.copy')}</button>`,
           });
-          history.add({ tool: tool.id, toolName: tool.name, input: title, filename: res.filename, info: '已找回密码' });
+          history.add({ tool: tool.id, toolName: tool.name, input: title, filename: res.filename, info: t('crack.recovered') });
         } else {
-          failRow(li, `${title}：没有找到密码`, res.message || `已尝试 ${res.attempts} 组，用时 ${res.elapsed_seconds} 秒。可以补充线索或换一种尝试范围。`);
+          failRow(li, t('crack.notFoundTitle', { name: title }), t('crack.notFound', { n: res.attempts, s: res.elapsed_seconds }));
         }
       } else if (tool.custom === 'ocr') {
         const text = res.full_text || '';
         fillRow(li, {
-          title, info: text ? `识别出 ${text.replace(/\s/g, '').length} 个字${res.page_count ? `，共 ${res.page_count} 页` : ''}` : '没有识别到文字',
+          title, info: text ? t(res.page_count > 1 ? 'ocr.foundPages' : 'ocr.found', { n: text.replace(/\s/g, '').length, pages: res.page_count }) : t('ocr.none'),
           extra: html`<textarea class="ocr-text" readonly>${escapeHtml(text)}</textarea>
             <div class="result-actions">
-              <button type="button" class="dock-primary small" data-ocr-docx>导出 Word</button>
-              <button type="button" class="quiet-button small" data-copy-text>复制全文</button>
-              <button type="button" class="quiet-button small" data-ocr-ai>交给 AI 处理</button>
+              <button type="button" class="dock-primary small" data-ocr-docx>${t('common.exportWord')}</button>
+              <button type="button" class="quiet-button small" data-copy-text>${t('common.copyAll')}</button>
+              <button type="button" class="quiet-button small" data-ocr-ai>${t('common.sendToAi')}</button>
             </div>`,
         });
         li.dataset.name = title;
       } else if (isCompare) {
-        const info = res.identical ? '两份文档内容一致' : `新增 ${res.added} 行 · 删除 ${res.removed} 行 · 修改 ${res.changed} 行`;
+        const info = res.identical ? t('compare.identical') : t('compare.summary', { add: res.added, del: res.removed, mod: res.changed });
         fillRow(li, {
           title, info,
           extra: html`<div class="result-actions">
-            <a class="dock-primary small" href="${outputUrl(res.filename, true)}" target="_blank" rel="noopener">打开比对报告 ↗</a>
-            <button type="button" class="quiet-button small" data-preview="${escapeHtml(res.filename)}">在这里预览</button></div>`,
+            <a class="dock-primary small" href="${outputUrl(res.filename, true)}" target="_blank" rel="noopener">${t('compare.openReport')}</a>
+            <button type="button" class="quiet-button small" data-preview="${escapeHtml(res.filename)}">${t('compare.previewHere')}</button></div>`,
         });
         history.add({ tool: tool.id, toolName: tool.name, input: title, filename: res.filename, info });
       } else {
-        const info = tool.info ? tool.info(res) : '处理完成';
+        const info = tool.info ? tool.info(res) : t('common.done');
         fillRow(li, { title: res.filename, info, filename: res.filename });
         history.add({ tool: tool.id, toolName: tool.name, input: title, filename: res.filename, info });
       }
@@ -389,9 +392,9 @@ export function renderTool(view, id) {
     if (docxBtn) {
       docxBtn.disabled = true;
       try {
-        const name = (row.dataset.name || '识别结果').replace(/\.[^.]+$/, '');
-        const res = await ApiClient.postJson('/api/system/export-docx', { title: `${name} 识别结果`, content: text });
-        history.add({ tool: tool.id, toolName: tool.name, input: row.dataset.name, filename: res.filename, info: 'OCR 导出 Word' });
+        const name = (row.dataset.name || t('ocr.result')).replace(/\.[^.]+$/, '');
+        const res = await ApiClient.postJson('/api/system/export-docx', { title: t('ocr.docTitle', { name }), content: text });
+        history.add({ tool: tool.id, toolName: tool.name, input: row.dataset.name, filename: res.filename, info: t('ocr.exported') });
         const a = document.createElement('a');
         a.href = outputUrl(res.filename);
         a.download = res.filename;
@@ -420,28 +423,32 @@ export function renderTool(view, id) {
       if (isCompare) {
         ok += await runOne(slots, values, `${slots[0].name} ⇄ ${slots[1].name}`);
       } else if (many) {
-        runBtn.textContent = '处理中…';
-        ok += await runOne(files.slice(), values, files.length > 1 ? `${files[0].name} 等 ${files.length} 个文件` : files[0].name);
+        runBtn.textContent = t('common.working');
+        ok += await runOne(files.slice(), values, files.length > 1 ? t('home.manyFiles', { name: files[0].name, n: files.length }) : files[0].name);
       } else {
         const queue = files.slice();
         total = queue.length;
         for (let i = 0; i < queue.length; i++) {
-          runBtn.textContent = total > 1 ? `处理中 ${i + 1}/${total}…` : '处理中…';
+          runBtn.textContent = total > 1 ? t('tool.workingN', { i: i + 1, n: total }) : t('common.working');
           ok += await runOne([queue[i]], values, queue[i].name);
         }
       }
     } finally {
       busy = false;
-      runBtn.textContent = '开始处理 →';
+      runBtn.textContent = t('tool.run');
       updateDock();
     }
-    if (ok === total) toast(total > 1 ? `全部 ${total} 个文件处理完成` : '处理完成');
-    else toast(`${total - ok} 个文件处理失败，原因见结果列表`, 'error');
+    if (ok === total) toast(total > 1 ? t('tool.allDone', { n: total }) : t('common.done'));
+    else toast(t('tool.someFailed', { n: total - ok }), 'error');
   });
 
   const onCaps = () => updateDock();
   window.addEventListener('capabilities', onCaps);
   refreshFiles();
   showResultsArea();
-  return () => window.removeEventListener('capabilities', onCaps);
+  return () => {
+    // 切换语言重绘时保留已选文件
+    if (state.keepInputs) handOff(isCompare ? slots.filter(Boolean) : files);
+    window.removeEventListener('capabilities', onCaps);
+  };
 }

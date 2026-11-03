@@ -30,15 +30,20 @@ a{color:inherit}
 .side-brand-text{display:flex;flex-direction:column;line-height:1.3}
 .side-brand-text strong{font-size:16px;letter-spacing:-.3px}
 .side-brand-text small{font-size:10px;color:var(--side-text)}
+.brand-tagline{font-size:11px;color:#e3f1ea;margin-top:1px}
 .side .nav{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:8px;color:var(--side-text);font-size:13px;text-decoration:none;margin-bottom:6px}
 .side .nav i{font-style:normal;width:18px;text-align:center;font-size:15px}
 .side .nav:hover{background:var(--side-hover,var(--side-active));color:#fff}
 .side .nav.active{background:var(--side-active);color:var(--side-active-text);font-weight:600}
 .nav-count{margin-left:auto;font-style:normal;font-size:10px;background:#ffffff1f;border-radius:6px;padding:0 6px}
-.side-foot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #ffffff1a;padding:14px 6px 0}
+.side-foot{display:flex;flex-direction:column;align-items:stretch;gap:10px;border-top:1px solid #ffffff1a;padding:14px 6px 0}
+.side-tools{display:flex;align-items:center;gap:6px}
+.lang-select{flex:1;min-width:0;height:30px;padding:0 8px;font-size:12px;border-radius:7px;border:1px solid #ffffff2a;background:transparent;color:var(--side-text);cursor:pointer}
+.lang-select:hover{background:var(--side-hover,#29473f);color:#fff}
+.lang-select option{background:var(--surface);color:var(--text)}
 .side-foot .service-status{color:var(--side-text);font-size:11px}
 .side-foot .service-status.online::before{background:#7fe0b0}
-.side-theme{width:30px;height:30px;border-radius:7px;border:1px solid #ffffff2a;background:transparent;color:var(--side-text)}
+.side-theme{width:30px;height:30px;flex-shrink:0;border-radius:7px;border:1px solid #ffffff2a;background:transparent;color:var(--side-text)}
 .side-theme:hover{background:var(--side-hover,#29473f);color:#fff}
 .main{flex:1;min-width:0;overflow-y:auto;padding:30px 36px 130px;outline:none}
 
@@ -268,6 +273,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
 .doc-title strong{font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .doc-title small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .doc-top-actions{display:flex;gap:6px;align-items:center;flex-shrink:0}
+.doc-top-actions .quiet-button span{margin-left:4px}
 .doc-ribbon{display:flex;align-items:stretch;border-bottom:1px solid var(--line);background:var(--surface);padding:0 10px;flex-wrap:wrap}
 .ribbon-tabs{display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px 10px 6px 0;border-right:1px solid var(--line);margin-right:8px}
 .ribbon-tabs button{border:0;background:transparent;color:var(--muted);font-size:12px;padding:4px 10px;border-radius:6px;text-align:left;white-space:nowrap}
@@ -345,7 +351,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
 
 /* ---------- 响应式 ---------- */
 @media(max-width:1170px){.doc-panel{width:300px}.side{width:184px;min-width:184px}.dock{left:184px}.main{padding:25px 22px 130px}.tool-layout{grid-template-columns:1fr}.tool-side{position:static}}
-@media(max-width:980px){.side{width:72px;min-width:72px;padding:20px 10px}.side .nav span,.side-brand-text,.nav-count,.side-foot .service-status{display:none}.side .nav{justify-content:center;padding:12px 0}.side-brand{justify-content:center;padding:0 0 22px}.side-foot{justify-content:center}.dock{left:72px}}
+@media(max-width:980px){.side{width:72px;min-width:72px;padding:20px 10px}.side .nav span,.side-brand-text,.nav-count,.side-foot .service-status{display:none}.side .nav{justify-content:center;padding:12px 0}.side-brand{justify-content:center;padding:0 0 22px}.side-foot{align-items:center}.side-tools{flex-direction:column}.lang-select{width:52px;flex:none;padding:0 2px}.dock{left:72px}}
 @media(max-width:760px){
   .workbench{display:block;height:auto;overflow:visible}
   .side{position:sticky;top:0;z-index:40;width:100%;min-width:0;height:60px;flex-direction:row;align-items:center;padding:0 12px}
@@ -353,7 +359,9 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
   .side-brand{padding:0}
   .side-nav{display:flex;gap:2px;overflow-x:auto}
   .side .nav{margin:0;padding:9px 11px}
-  .side-foot{border:0;padding:0}
+  .side-foot{border:0;padding:0;flex-direction:row}
+  .side-tools{flex-direction:row}
+  .lang-select{width:auto;max-width:96px}
   .main{overflow:visible;padding:20px 16px 130px}
   .dock{left:0;padding:12px 16px}
   .home-intro h1{font-size:30px;letter-spacing:-1px}

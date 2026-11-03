@@ -1,6 +1,6 @@
 {
-  "name": "local-office",
-  "version": "3.1.0",
+  "name": "froffice",
+  "version": "3.2.0",
   "type": "module",
   "description": "本地离线办公助手：格式转换、页面整理、加解密、OCR、文档比对与可配置 AI",
   "scripts": {
