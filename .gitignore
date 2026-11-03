@@ -1,0 +1,17 @@
+# Local background service state and logs
+.local-server/
+.venv/
+node_modules/
+server/storage/temp/
+*.log
+__pycache__/
+*.pyc
+client/dist/
+temp/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*

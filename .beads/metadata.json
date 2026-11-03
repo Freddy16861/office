@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "office",
+  "project_id": "9a456b68-3b18-49e2-a563-e25a78b2a95b"
+}
