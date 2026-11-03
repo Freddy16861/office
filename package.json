@@ -1,0 +1,14 @@
+{
+  "name": "local-office",
+  "version": "3.0.0",
+  "type": "module",
+  "description": "本地离线办公助手：格式转换、页面整理、加解密、OCR、文档比对与可配置 AI",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "d:\\office\\.venv\\Scripts\\python.exe test_suite.py"
+  },
+  "devDependencies": {
+    "vite": "^8.3.5"
+  }
+}

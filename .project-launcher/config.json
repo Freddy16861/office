@@ -1,0 +1,21 @@
+{
+  "name": "local-office",
+  "frontendUrl": "http://127.0.0.1:4932/",
+  "requiredFiles": [
+    ".venv/Scripts/python.exe",
+    "server/main.py",
+    "server/config.py"
+  ],
+  "services": [{
+    "id": "office-service",
+    "command": "{root}/.venv/Scripts/python.exe",
+    "arguments": ["-m", "uvicorn", "server.main:app", "--host", "127.0.0.1", "--port", "4932"],
+    "port": 4932,
+    "url": "http://127.0.0.1:4932/api/health",
+    "marker": "Local Office Suite",
+    "environment": {
+      "PORT": "4932",
+      "PYTHONUNBUFFERED": "1"
+    }
+  }]
+}

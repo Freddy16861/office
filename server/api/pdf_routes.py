@@ -1,0 +1,391 @@
+"""
+PDF API Routes (/api/pdf/*)
+包含：合并、拆分、提取、删除页、旋转、加密、解密、加水印、去水印、PDF转图片、图片转PDF
+"""
+
+import os
+import uuid
+import zipfile
+from typing import List, Optional, Set
+from fastapi import APIRouter, File, UploadFile, Form, HTTPException
+
+from server.services.pdf_service import PDFService
+from server.services.watermark_service import WatermarkService
+from server.services.office_security_service import OfficeSecurityService
+from server.storage.manager import StorageManager
+
+router = APIRouter(prefix="/api/pdf", tags=["PDF Tools"])
+
+
+def parse_page_indices_str(indices_str: str) -> List[int]:
+    """解析诸如 '1, 3, 5-8' 的页码字符串"""
+    pages: Set[int] = set()
+    parts = [p.strip() for p in indices_str.split(",") if p.strip()]
+    for p in parts:
+        if "-" in p:
+            sub = p.split("-")
+            if len(sub) == 2 and sub[0].isdigit() and sub[1].isdigit():
+                start, end = int(sub[0]), int(sub[1])
+                for i in range(min(start, end), max(start, end) + 1):
+                    pages.add(i)
+        elif p.isdigit():
+            pages.add(int(p))
+    return sorted(list(pages))
+
+
+@router.post("/merge")
+def merge_pdfs(files: List[UploadFile] = File(...)):
+    """合并多个 PDF"""
+    if len(files) < 2:
+        raise HTTPException(status_code=400, detail="至少需要上传两个 PDF 文件进行合并")
+    
+    saved_paths = [StorageManager.save_upload_file(f, "merge_inputs") for f in files]
+    out_name = StorageManager.output_name(files[0].filename, "合并", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    
+    res = PDFService.merge_pdfs(saved_paths, out_path)
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "total_pages": res["total_pages"],
+        "input_count": res["input_count"]
+    }
+
+
+@router.post("/split")
+def split_pdf(file: UploadFile = File(...), mode: str = Form("single")):
+    """拆分 PDF，自动压缩为 ZIP"""
+    input_path = StorageManager.save_upload_file(file, "split_input")
+    split_dir = StorageManager.allocate_output_path(f"split_{uuid.uuid4().hex[:8]}")
+    os.makedirs(split_dir, exist_ok=True)
+    
+    output_files = PDFService.split_pdf(input_path, split_dir)
+    
+    zip_name = StorageManager.output_name(file.filename, "拆分", ".zip")
+    zip_path = StorageManager.allocate_output_path(zip_name)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
+        for f in output_files:
+            zipf.write(f, os.path.basename(f))
+            
+    return {
+        "status": "success",
+        "filename": zip_name,
+        "download_url": f"/api/download/{zip_name}",
+        "file_count": len(output_files)
+    }
+
+
+@router.post("/extract")
+def extract_pages(file: UploadFile = File(...), pages: str = Form(...)):
+    """提取指定页码"""
+    input_path = StorageManager.save_upload_file(file, "extract_input")
+    page_list = parse_page_indices_str(pages)
+    if not page_list:
+        raise HTTPException(status_code=400, detail="请提供有效的页码格式，如 1,3,5 或 1-5")
+        
+    out_name = StorageManager.output_name(file.filename, "提取", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    res = PDFService.extract_pages(input_path, out_path, page_list)
+    
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "pages_extracted": res["extracted_pages_count"]
+    }
+
+
+@router.post("/delete-pages")
+def delete_pages(file: UploadFile = File(...), pages: str = Form(...)):
+    """删除指定页码"""
+    input_path = StorageManager.save_upload_file(file, "delete_input")
+    page_list = parse_page_indices_str(pages)
+    if not page_list:
+        raise HTTPException(status_code=400, detail="请提供有效的需删除页码")
+        
+    out_name = StorageManager.output_name(file.filename, "删页", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    res = PDFService.delete_pages(input_path, out_path, page_list)
+    
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "remaining_pages": res["remaining_pages"]
+    }
+
+
+@router.post("/compress")
+def compress_pdf(file: UploadFile = File(...), quality: int = Form(75)):
+    """PDF 压缩瘦身"""
+    input_path = StorageManager.save_upload_file(file, "compress_input")
+    out_name = StorageManager.output_name(file.filename, "压缩", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    
+    try:
+        res = PDFService.compress_pdf(input_path, out_path, image_quality=quality)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"压缩失败: {str(e)}")
+        
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "original_size": res["original_size"],
+        "compressed_size": res["compressed_size"],
+        "reduction_percent": res["reduction_percent"]
+    }
+
+
+@router.post("/rotate")
+def rotate_pages(file: UploadFile = File(...), angle: int = Form(90), pages: Optional[str] = Form(None)):
+    """旋转页面"""
+    input_path = StorageManager.save_upload_file(file, "rotate_input")
+    page_list = parse_page_indices_str(pages) if pages else None
+    
+    out_name = StorageManager.output_name(file.filename, "旋转", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    res = PDFService.rotate_pages(input_path, out_path, angle=angle, page_indices=page_list)
+    
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "rotated_count": res["rotated_count"]
+    }
+
+
+@router.post("/encrypt")
+def encrypt_pdf(file: UploadFile = File(...), password: str = Form(...)):
+    """设置打开密码：PDF 用 AES-256，Word / Excel / PPT 用 Office 标准加密"""
+    if not password:
+        raise HTTPException(status_code=400, detail="密码不能为空")
+    input_path = StorageManager.save_upload_file(file, "encrypt_input")
+    stem, ext = os.path.splitext(file.filename or "document.pdf")
+    ext = ext.lower() or ".pdf"
+    out_name = StorageManager.output_name(file.filename, "已加密", ext)
+    out_path = StorageManager.allocate_output_path(out_name)
+    try:
+        if ext in [".docx", ".xlsx", ".xlsm", ".pptx", ".doc", ".xls", ".ppt"]:
+            OfficeSecurityService.encrypt_office_password(input_path, out_path, password=password)
+        else:
+            PDFService.encrypt_pdf(input_path, out_path, user_pw=password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"加密失败: {str(e)}")
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}"
+    }
+
+
+@router.post("/decrypt")
+def decrypt_document(file: UploadFile = File(...), password: str = Form(...)):
+    """永久移除已知密码（支持 PDF, Word, Excel, PPT）"""
+    input_path = StorageManager.save_upload_file(file, "decrypt_input")
+    base_name = os.path.splitext(file.filename)[0] if file.filename else "document"
+    ext = os.path.splitext(file.filename)[1].lower() if file.filename else ".pdf"
+    out_name = StorageManager.output_name(file.filename, "免密", ext)
+    out_path = StorageManager.allocate_output_path(out_name)
+    try:
+        if ext in [".docx", ".xlsx", ".pptx", ".xlsm", ".doc", ".xls", ".ppt"]:
+            OfficeSecurityService.decrypt_office_password(input_path, out_path, password=password)
+        else:
+            PDFService.decrypt_pdf(input_path, out_path, password=password)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="密码错误，解密失败")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"解密失败: {str(e)}")
+        
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}"
+    }
+
+
+@router.post("/remove-restrictions")
+def remove_restrictions(file: UploadFile = File(...)):
+    """免密一键解除打印、复制与编辑限制（支持 PDF, Word, Excel, PPT）"""
+    input_path = StorageManager.save_upload_file(file, "perm_clean_input")
+    base_name = os.path.splitext(file.filename)[0] if file.filename else "document"
+    ext = os.path.splitext(file.filename)[1].lower() if file.filename else ".pdf"
+    out_name = StorageManager.output_name(file.filename, "无限制", ext)
+    out_path = StorageManager.allocate_output_path(out_name)
+    try:
+        if ext in [".docx", ".xlsx", ".pptx", ".xlsm"]:
+            res = OfficeSecurityService.remove_office_restrictions(input_path, out_path)
+        else:
+            res = PDFService.remove_restrictions(input_path, out_path)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"解除限制失败: {str(e)}")
+        
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "message": res.get("message", "已成功解除限制"),
+        "page_count": res.get("page_count", 0)
+    }
+
+
+@router.post("/crack-password")
+def crack_password(
+    file: UploadFile = File(...),
+    mode: str = Form("smart"),
+    hints: Optional[str] = Form(None)
+):
+    """离线尝试找回/破解打开密码（支持 PDF, Word, Excel, PPT）"""
+    input_path = StorageManager.save_upload_file(file, "crack_input")
+    base_name = os.path.splitext(file.filename)[0] if file.filename else "document"
+    ext = os.path.splitext(file.filename)[1].lower() if file.filename else ".pdf"
+    out_name = StorageManager.output_name(file.filename, "免密", ext)
+    out_path = StorageManager.allocate_output_path(out_name)
+    try:
+        if ext in [".docx", ".xlsx", ".pptx", ".xlsm", ".doc", ".xls", ".ppt"]:
+            res = OfficeSecurityService.crack_office_password(input_path, out_path, mode=mode, hints=hints)
+        else:
+            res = PDFService.crack_password(input_path, out_path, mode=mode, hints=hints)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"破解失败: {str(e)}")
+        
+    return {
+        "status": "success" if res["found"] else "not_found",
+        "found": res["found"],
+        "password": res.get("password"),
+        "attempts": res.get("attempts", 0),
+        "elapsed_seconds": res.get("elapsed_seconds", 0),
+        "filename": out_name if res["found"] else None,
+        "download_url": f"/api/download/{out_name}" if res["found"] else None,
+        "message": res["message"]
+    }
+
+
+@router.post("/watermark/remove-stamp")
+def remove_stamp(file: UploadFile = File(...)):
+    """扫描件红色印章修复"""
+    input_path = StorageManager.save_upload_file(file, "stamp_input")
+    base_name = os.path.splitext(file.filename)[0] if file.filename else "stamp_clean"
+    ext = os.path.splitext(file.filename)[1].lower() if file.filename else ".png"
+    if ext not in [".jpg", ".jpeg", ".png", ".bmp"]:
+        ext = ".png"
+    out_name = StorageManager.output_name(file.filename, "去印章", ext)
+    out_path = StorageManager.allocate_output_path(out_name)
+    try:
+        WatermarkService.remove_red_stamp_image(input_path, out_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"印章消除失败: {str(e)}")
+        
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}"
+    }
+
+
+@router.post("/watermark/add")
+def add_watermark(
+    file: UploadFile = File(...),
+    text: str = Form("内部文件 严禁外传"),
+    size: int = Form(32),
+    opacity: float = Form(0.25),
+    angle: float = Form(45.0)
+):
+    """添加文字水印"""
+    input_path = StorageManager.save_upload_file(file, "wm_input")
+    out_name = StorageManager.output_name(file.filename, "水印", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    res = PDFService.add_watermark(input_path, out_path, text=text, font_size=size, opacity=opacity, angle=angle)
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "pages_watermarked": res["pages_watermarked"]
+    }
+
+
+@router.post("/watermark/remove")
+def remove_watermark(file: UploadFile = File(...), keywords: str = Form(...)):
+    """无损矢量去水印"""
+    input_path = StorageManager.save_upload_file(file, "wm_clean_input")
+    out_name = StorageManager.output_name(file.filename, "去水印", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    kw_list = [k.strip() for k in keywords.split(",") if k.strip()]
+    res = WatermarkService.remove_text_watermark_vector(input_path, out_path, keywords=kw_list)
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "removed_instances": res["removed_instances"]
+    }
+
+
+@router.post("/to-images")
+def pdf_to_images(file: UploadFile = File(...), dpi: int = Form(200)):
+    """PDF 导出图片 (ZIP)"""
+    input_path = StorageManager.save_upload_file(file, "pdf2img_input")
+    out_dir = StorageManager.allocate_output_path(f"images_{uuid.uuid4().hex[:8]}")
+    images = PDFService.pdf_to_images(input_path, out_dir, dpi=dpi)
+    
+    zip_name = StorageManager.output_name(file.filename, "图片", ".zip")
+    zip_path = StorageManager.allocate_output_path(zip_name)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
+        for img in images:
+            zipf.write(img, os.path.basename(img))
+            
+    return {
+        "status": "success",
+        "filename": zip_name,
+        "download_url": f"/api/download/{zip_name}",
+        "image_count": len(images)
+    }
+
+
+@router.post("/from-images")
+def images_to_pdf(files: List[UploadFile] = File(...)):
+    """多图合并为 PDF"""
+    saved_images = [StorageManager.save_upload_file(f, "img2pdf_inputs") for f in files]
+    out_name = StorageManager.output_name(files[0].filename, "图片合成", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    res = PDFService.images_to_pdf(saved_images, out_path)
+    return {
+        "status": "success",
+        "filename": out_name,
+        "download_url": f"/api/download/{out_name}",
+        "page_count": res["page_count"]
+    }
+
+
+@router.post("/thumbnails")
+def pdf_thumbnails(file: UploadFile = File(...), max_pages: int = Form(80), width: int = Form(150)):
+    """生成页面缩略图（data URL），用于在页面工具里直观选页"""
+    import base64
+    import pymupdf
+
+    input_path = StorageManager.save_upload_file(file, "thumb_input")
+    try:
+        doc = pymupdf.open(input_path)
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法打开该 PDF，文件可能已损坏")
+    if doc.needs_pass:
+        doc.close()
+        raise HTTPException(status_code=403, detail="该 PDF 设置了打开密码，请先在「密码与权限」里移除密码")
+    pages = []
+    for i, page in enumerate(doc):
+        if i >= max_pages:
+            break
+        zoom = width / max(page.rect.width, 1)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
+        pages.append({
+            "page": i + 1,
+            "rotation": page.rotation,
+            "image": "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode()
+        })
+    total = len(doc)
+    doc.close()
+    return {"page_count": total, "pages": pages, "truncated": total > max_pages}

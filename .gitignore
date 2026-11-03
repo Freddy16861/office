@@ -15,3 +15,7 @@ temp/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Local settings (AI key etc.)
+server/data/
+.serena/
