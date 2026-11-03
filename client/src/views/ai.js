@@ -140,15 +140,15 @@ export function renderAi(view) {
   async function loadConfig() {
     try {
       const { config } = await ApiClient.request('/api/ai/config');
-      ready = Boolean(config.enabled && config.model && config.base_url);
+      ready = config.ready;
       const statusEl = $('#ai-status', view);
       statusEl.className = `service-status ${ready ? 'online' : ''}`;
-      statusEl.textContent = ready ? `${config.model} · ${config.is_local ? t('ai.local') : t('ai.remote')}` : t('ai.notConfiguredShort');
+      statusEl.textContent = ready ? `${config.model_label} · ${config.is_local ? t('ai.local') : t('ai.remote')}` : t('ai.notConfiguredShort');
       $('#ai-banner', view).innerHTML = !ready ? html`
         <div class="info-card warn"><strong>${t('ai.noModelTitle')}</strong>
           ${t('ai.noModelText')}
           <a class="text-button" href="#/settings">${t('ai.goSettings')}</a></div>`
-        : !config.is_local ? html`<div class="info-card warn">${escapeHtml(t('ai.remoteWarn', { url: config.base_url }))}</div>` : '';
+        : !config.is_local ? html`<div class="info-card warn">${escapeHtml(config.provider === 'cli' ? t('ai.cliWarn', { name: config.model_label }) : t('ai.remoteWarn', { url: config.base_url }))}</div>` : '';
     } catch (err) {
       $('#ai-status', view).textContent = t('ai.configFailed');
     }

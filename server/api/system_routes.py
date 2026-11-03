@@ -36,8 +36,8 @@ async def capabilities():
     return {
         "converter": engines,
         "office_to_pdf": any(engines[k]["available"] for k in ("libreoffice", "msoffice", "wps")),
-        "ai": {"enabled": ai["enabled"], "ready": bool(ai["enabled"] and ai["model"] and ai["base_url"]),
-               "model": ai["model"], "is_local": ai["is_local"]},
+        "ai": {"enabled": ai["enabled"], "ready": ai["ready"],
+               "model": ai["model_label"], "is_local": ai["is_local"]},
     }
 
 

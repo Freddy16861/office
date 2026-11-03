@@ -15,8 +15,10 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "ai": {
         "enabled": False,
-        # openai: 任何 OpenAI 兼容接口（Ollama / LM Studio / vLLM / DeepSeek / 通义等）；anthropic: Claude Messages API
+        # openai: 任何 OpenAI 兼容接口（Ollama / LM Studio / vLLM / DeepSeek / 通义等）；anthropic: Claude Messages API；
+        # cli: 调用本机已登录的命令行工具（pi / codex / gemini / kimi / qwen），使用订阅额度
         "provider": "openai",
+        "cli": "pi",
         "base_url": "http://127.0.0.1:11434/v1",
         "api_key": "",
         "model": "",

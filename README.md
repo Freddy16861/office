@@ -57,6 +57,9 @@
 | DeepSeek / 通义千问 / Kimi / OpenAI | OpenAI 兼容 | 选预设自动填写 | 需要 API Key |
 | Claude | Anthropic Messages | `https://api.anthropic.com/v1` | 需要 API Key |
 | 其他 | OpenAI 兼容 | 自填，一般以 `/v1` 结尾 | vLLM、Xinference、One API 等 |
+| 订阅（本机命令行工具） | 本机命令行（订阅） | 不用填 | 调用本机已登录的 pi / Codex CLI / Gemini CLI / Kimi CLI / Qwen Code，用订阅额度，不需要 API Key |
+
+用订阅时，先在终端里登录对应工具：`pi` 里输入 `/login`、`codex login`、`gemini`、`kimi login`、`qwen`。模型可留空用工具的默认模型；pi 可以点「获取模型列表」列出已登录订阅下的模型。程序在一个空的临时目录里调用工具，并关闭它的读写文件等工具能力，只做一问一答；令牌由工具自己保管，本程序不接触。
 
 步骤：选服务来源 → 点「获取模型列表」或手动填模型名 → 点「测试连接」→ 打开「启用 AI 助手」并保存。
 

@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
+from server.services import ai_cli
 from server.services.ai_service import AIError, AIInputError, AIService, TASKS, public_config
 from server.services.text_extract import extract_text
 from server.settings_store import load_settings, save_section
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/api/ai", tags=["AI Assistant"])
 class AIConfigIn(BaseModel):
     enabled: Optional[bool] = None
     provider: Optional[str] = None
+    cli: Optional[str] = None
     base_url: Optional[str] = None
     api_key: Optional[str] = None  # 为 None 时保留原密钥；空字符串表示清除
     model: Optional[str] = None
@@ -30,8 +32,10 @@ class AIConfigIn(BaseModel):
 
 def _merged(payload: AIConfigIn) -> Dict[str, Any]:
     values = {k: v for k, v in payload.model_dump().items() if v is not None}
-    if values.get("provider") and values["provider"] not in ("openai", "anthropic"):
-        raise HTTPException(status_code=400, detail="provider 只能是 openai（OpenAI 兼容）或 anthropic")
+    if values.get("provider") and values["provider"] not in ("openai", "anthropic", "cli"):
+        raise HTTPException(status_code=400, detail="provider 只能是 openai（OpenAI 兼容）、anthropic 或 cli（本机命令行订阅）")
+    if values.get("cli") and values["cli"] not in ai_cli.CLIS:
+        raise HTTPException(status_code=400, detail=f"cli 只能是 {' / '.join(ai_cli.CLIS)}")
     conf = dict(load_settings()["ai"])
     conf.update(values)
     return conf
@@ -39,7 +43,8 @@ def _merged(payload: AIConfigIn) -> Dict[str, Any]:
 
 @router.get("/config")
 def get_config():
-    return {"config": public_config(AIService.config()), "tasks": {k: v["label"] for k, v in TASKS.items()}}
+    return {"config": public_config(AIService.config()), "tasks": {k: v["label"] for k, v in TASKS.items()},
+            "clis": ai_cli.detect()}
 
 
 @router.put("/config")

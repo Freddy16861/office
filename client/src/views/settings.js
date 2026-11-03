@@ -1,6 +1,6 @@
 /**
  * Settings View
- * AI 接口（本机 Ollama / LM Studio 或在线 OpenAI 兼容接口、Claude）、Office 转换引擎、语言与外观
+ * AI 接口（本机 Ollama / LM Studio、在线 OpenAI 兼容接口、Claude，或本机已登录的命令行工具走订阅）、Office 转换引擎、语言与外观
  */
 
 import { ApiClient } from '../utils/api-client.js';
@@ -16,12 +16,14 @@ const PRESETS = [
   { id: 'kimi', provider: 'openai', base_url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-32k' },
   { id: 'openai', provider: 'openai', base_url: 'https://api.openai.com/v1', model: '' },
   { id: 'anthropic', provider: 'anthropic', base_url: 'https://api.anthropic.com/v1', model: 'claude-sonnet-5-5' },
+  { id: 'cli', provider: 'cli', base_url: '', model: '' },
   { id: 'custom', provider: 'openai', base_url: '', model: '' },
 ];
 
 const ENGINE_NAMES = { libreoffice: 'LibreOffice', msoffice: 'Microsoft Office', wps: 'WPS Office' };
 
 function guessPreset(conf) {
+  if (conf.provider === 'cli') return 'cli';
   const hit = PRESETS.find((p) => p.base_url && conf.base_url && conf.base_url.replace(/\/$/, '') === p.base_url);
   return hit ? hit.id : 'custom';
 }
@@ -59,13 +61,17 @@ export function renderSettings(view, { onCapabilities }) {
           </div>
           <div class="setting-row">
             <label class="field-label" for="ai-provider">${t('settings.ai.protocol')}</label>
-            <select id="ai-provider"><option value="openai">${t('settings.ai.openaiCompat')}</option><option value="anthropic">Anthropic Messages</option></select>
+            <select id="ai-provider"><option value="openai">${t('settings.ai.openaiCompat')}</option><option value="anthropic">Anthropic Messages</option><option value="cli">${t('settings.ai.cliProtocol')}</option></select>
           </div>
-          <div class="setting-row stacked">
+          <div class="setting-row" id="cli-row" hidden>
+            <label class="field-label" for="ai-cli">${t('settings.ai.cli')}<small id="cli-tip"></small></label>
+            <select id="ai-cli"></select>
+          </div>
+          <div class="setting-row stacked" id="base-row">
             <label class="field-label" for="ai-base">${t('settings.ai.baseUrl')}<small id="remote-warn"></small></label>
             <input id="ai-base" type="text" placeholder="http://127.0.0.1:11434/v1" spellcheck="false">
           </div>
-          <div class="setting-row stacked">
+          <div class="setting-row stacked" id="key-row">
             <label class="field-label" for="ai-key">API Key<small id="key-hint">${t('settings.ai.keyLocal')}</small></label>
             <div class="inline-controls">
               <input id="ai-key" type="password" placeholder="${t('settings.ai.keyKeep')}" autocomplete="off">
@@ -141,6 +147,7 @@ export function renderSettings(view, { onCapabilities }) {
 
   const f = (id) => $(`#${id}`, view);
   let hasKey = false;
+  let clis = {};
 
   /* ---------- 语言 ---------- */
   view.querySelectorAll('input[name="default-lang"]').forEach((r) => r.addEventListener('change', () => {
@@ -155,6 +162,7 @@ export function renderSettings(view, { onCapabilities }) {
     const p = {
       enabled: f('ai-enabled').checked,
       provider: f('ai-provider').value,
+      cli: f('ai-cli').value || 'pi',
       base_url: f('ai-base').value.trim(),
       model: f('ai-model').value.trim(),
       temperature: Number(f('ai-temp').value || 0.3),
@@ -176,6 +184,20 @@ export function renderSettings(view, { onCapabilities }) {
     warn.className = local ? 'ok-text' : 'warn-text';
   }
 
+  function updateProvider() {
+    const isCli = f('ai-provider').value === 'cli';
+    f('cli-row').hidden = !isCli;
+    f('base-row').hidden = isCli;
+    f('key-row').hidden = isCli;
+    if (isCli) {
+      const c = clis[f('ai-cli').value];
+      const tip = f('cli-tip');
+      tip.textContent = c ? (c.installed ? t('settings.ai.cliReady', { login: t(`cli.${f('ai-cli').value}.login`) }) : t('settings.ai.cliMissing', { name: c.label })) : '';
+      tip.className = c && c.installed ? '' : 'warn-text';
+      f('ai-model').placeholder = t('settings.ai.cliModel');
+    }
+  }
+
   function applyPreset(id, fill) {
     const p = PRESETS.find((x) => x.id === id);
     f('preset-tip').textContent = t(`preset.${p.id}.tip`);
@@ -185,10 +207,16 @@ export function renderSettings(view, { onCapabilities }) {
     f('ai-model').value = p.model;
     f('ai-model').placeholder = p.model || t('settings.ai.modelFill');
     updateRemoteWarn();
+    updateProvider();
   }
 
   async function loadAi() {
-    const { config } = await ApiClient.request('/api/ai/config');
+    const res = await ApiClient.request('/api/ai/config');
+    const { config } = res;
+    clis = res.clis || {};
+    f('ai-cli').innerHTML = Object.entries(clis).map(([k, c]) =>
+      `<option value="${k}">${escapeHtml(c.label)}${c.installed ? '' : ` (${t('settings.ai.notInstalled')})`}</option>`).join('');
+    f('ai-cli').value = config.cli || 'pi';
     f('ai-enabled').checked = config.enabled;
     f('ai-provider').value = config.provider;
     f('ai-base').value = config.base_url;
@@ -203,10 +231,13 @@ export function renderSettings(view, { onCapabilities }) {
     f('ai-preset').value = preset;
     applyPreset(preset, false);
     updateRemoteWarn();
+    updateProvider();
   }
 
   f('ai-preset').addEventListener('change', (e) => applyPreset(e.target.value, true));
   f('ai-base').addEventListener('input', updateRemoteWarn);
+  f('ai-provider').addEventListener('change', updateProvider);
+  f('ai-cli').addEventListener('change', () => { f('model-list').innerHTML = ''; updateProvider(); });
 
   f('clear-key').addEventListener('click', async () => {
     await ApiClient.request('/api/ai/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key: '' }) });
@@ -247,7 +278,7 @@ export function renderSettings(view, { onCapabilities }) {
 
   f('ai-save').addEventListener('click', async (e) => {
     const p = formPayload();
-    if (p.enabled && (!p.base_url || !p.model)) {
+    if (p.enabled && p.provider !== 'cli' && (!p.base_url || !p.model)) {
       toast(t('settings.ai.needUrlModel'), 'warn');
       return;
     }
