@@ -4,7 +4,8 @@
  * 单文件工具放入多个文件时自动逐个批量处理。
  */
 
-import { GROUPS, TOOLS, TOOL_MAP, extOf } from '../tools.js';
+import { GROUPS, TOOLS, TOOL_MAP, extOf, VIEWABLE } from '../tools.js';
+import { openOutput } from '../docs.js';
 import { state, handOff, takePending, history } from '../state.js';
 import { ApiClient } from '../utils/api-client.js';
 import { escapeHtml } from '../utils/file-helper.js';
@@ -14,7 +15,7 @@ import {
 } from '../ui.js';
 import { toolHref } from './home.js';
 
-function fieldHtml(f) {
+export function fieldHtml(f) {
   const id = `f-${f.name}`;
   const label = html`<label class="field-label" for="${id}">${f.label}${f.required ? '' : '<em>可选</em>'}${f.hint ? `<small>${f.hint}</small>` : ''}</label>`;
   let control;
@@ -39,16 +40,42 @@ function continueMenu(filename, currentId) {
     <div class="menu-list">${next.map((t) => `<button type="button" data-continue="${t.id}" data-file="${escapeHtml(filename)}"><span>${t.icon}</span>${t.name}</button>`).join('')}</div></details>`;
 }
 
+/** 读取工具表单的值，必填项为空时抛出提示 */
+export function collectFields(tool, form) {
+  const values = {};
+  if (!form || !tool.fields) return values;
+  for (const f of tool.fields) {
+    const el = form.elements[f.name];
+    const v = (el && el.value !== undefined ? el.value : '').toString().trim();
+    if (f.required && !v) throw new Error(`请填写「${f.label}」`);
+    if (v !== '') values[f.name] = v;
+  }
+  return values;
+}
+
 export function resultActions(filename, toolId) {
+  const viewable = VIEWABLE.includes(extOf(filename));
   return html`
-    <a class="dock-primary small" href="${outputUrl(filename)}" download="${escapeHtml(filename)}">下载</a>
-    ${canPreview(filename) ? `<button type="button" class="quiet-button small" data-preview="${escapeHtml(filename)}">预览</button>` : ''}
+    ${viewable ? `<button type="button" class="dock-primary small" data-open-output="${escapeHtml(filename)}">打开</button>` : ''}
+    <a class="${viewable ? 'quiet-button' : 'dock-primary'} small" href="${outputUrl(filename)}" download="${escapeHtml(filename)}">下载</a>
+    ${canPreview(filename) && !viewable ? `<button type="button" class="quiet-button small" data-preview="${escapeHtml(filename)}">预览</button>` : ''}
     ${continueMenu(filename, toolId)}`;
 }
 
 /** 结果区通用的点击处理：预览、继续处理 */
 export function bindResultActions(container) {
   container.addEventListener('click', async (e) => {
+    const open = e.target.closest('[data-open-output]');
+    if (open) {
+      open.disabled = true;
+      try {
+        await openOutput(open.dataset.openOutput);
+      } catch (err) {
+        toast(err.message, 'error');
+        open.disabled = false;
+      }
+      return;
+    }
     const pv = e.target.closest('[data-preview]');
     if (pv) return openPreview({ filename: pv.dataset.preview });
     const cont = e.target.closest('[data-continue]');
@@ -288,18 +315,6 @@ export function renderTool(view, id) {
       <small class="result-status">${escapeHtml(message)}</small></div>`;
   }
 
-  function collectFields() {
-    const values = {};
-    if (!form) return values;
-    for (const f of tool.fields) {
-      const el = form.elements[f.name];
-      const v = (el && el.value !== undefined ? el.value : '').toString().trim();
-      if (f.required && !v) throw new Error(`请填写「${f.label}」`);
-      if (v !== '') values[f.name] = v;
-    }
-    return values;
-  }
-
   async function runOne(inputs, values, title) {
     const li = addRow(title);
     const fd = new FormData();
@@ -392,7 +407,7 @@ export function renderTool(view, id) {
   runBtn.addEventListener('click', async () => {
     let values;
     try {
-      values = collectFields();
+      values = collectFields(tool, form);
     } catch (err) {
       toast(err.message, 'warn');
       return;

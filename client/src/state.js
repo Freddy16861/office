@@ -58,3 +58,33 @@ export const history = {
     return Date.now() - entry.time > OUTPUT_TTL_MS;
   },
 };
+
+/* ---------- 最近打开的文档（服务端会话保留 24 小时） ---------- */
+const DOCS_KEY = 'office.docs.v1';
+
+function readDocs() {
+  try {
+    return JSON.parse(localStorage.getItem(DOCS_KEY) || '[]');
+  } catch (_) {
+    return [];
+  }
+}
+
+function writeDocs(list) {
+  try {
+    localStorage.setItem(DOCS_KEY, JSON.stringify(list.slice(0, 20)));
+  } catch (_) {}
+  window.dispatchEvent(new Event('docs-changed'));
+}
+
+export const recentDocs = {
+  list: readDocs,
+  touch(info) {
+    const list = readDocs().filter((d) => d.id !== info.id);
+    list.unshift({ id: info.id, name: info.name, kind: info.kind, pages: info.page_count, time: Date.now() });
+    writeDocs(list);
+  },
+  remove(id) {
+    writeDocs(readDocs().filter((d) => d.id !== id));
+  },
+};

@@ -15,17 +15,19 @@ router = APIRouter(prefix="/api/convert", tags=["Format Conversion"])
 
 
 @router.post("/pdf-to-docx")
-def convert_pdf_to_docx(file: UploadFile = File(...), start_page: Optional[int] = Form(None), end_page: Optional[int] = Form(None)):
+def convert_pdf_to_docx(file: UploadFile = File(...), start_page: Optional[int] = Form(None), end_page: Optional[int] = Form(None),
+                        mode: str = Form("auto")):
     """PDF 转 Word (.docx)，可只转换指定页码范围（从 1 开始）"""
     input_path = StorageManager.save_upload_file(file, "docx_input")
     out_name = StorageManager.output_name(file.filename, "", ".docx")
     out_path = StorageManager.allocate_output_path(out_name)
     
     try:
-        ConvertService.pdf_to_docx(
+        res = ConvertService.pdf_to_docx(
             input_path, out_path,
             start_page=start_page or None,
             end_page=end_page or None,
+            mode=mode if mode in ("auto", "layout", "ocr") else "auto",
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"转换为 Word 失败: {str(e)}")
@@ -33,7 +35,8 @@ def convert_pdf_to_docx(file: UploadFile = File(...), start_page: Optional[int] 
     return {
         "status": "success",
         "filename": out_name,
-        "download_url": f"/api/download/{out_name}"
+        "download_url": f"/api/download/{out_name}",
+        "method": res["method"]
     }
 
 
@@ -113,7 +116,8 @@ def convert_pdf_to_txt(file: UploadFile = File(...)):
         "status": "success",
         "filename": out_name,
         "download_url": f"/api/download/{out_name}",
-        "char_count": res["char_count"]
+        "char_count": res["char_count"],
+        "ocr_pages": res["ocr_pages"]
     }
 
 

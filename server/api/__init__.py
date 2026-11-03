@@ -4,6 +4,7 @@ from .ocr_routes import router as ocr_router
 from .diff_routes import router as diff_router
 from .ai_routes import router as ai_router
 from .system_routes import router as system_router
+from .doc_routes import router as doc_router
 
 __all__ = [
     "pdf_router",
@@ -11,5 +12,6 @@ __all__ = [
     "ocr_router",
     "diff_router",
     "ai_router",
-    "system_router"
+    "system_router",
+    "doc_router"
 ]

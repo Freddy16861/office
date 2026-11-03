@@ -239,8 +239,111 @@ def run_tests():
         srv.shutdown()
     print("   [OK] AI 配置、模型列表、文档摘要与导出 Word 成功")
 
+    # 模拟扫描件：文字页渲染成图片（盖一个压字的红章），再横躺着放进 PDF
+    scan_path = os.path.join(temp_dir, "scan.pdf")
+    src = pymupdf.open()
+    sp = src.new_page()
+    sp.insert_text((150, 90), "关于调整办公地点的通知", fontname="china-s", fontsize=20)
+    sp.insert_text((60, 150), "各部门：自下月起办公地点调整至科技园三号楼。", fontname="china-s", fontsize=13)
+    sp.insert_text((60, 180), "联系电话：0755-12345678", fontname="china-s", fontsize=13)
+    sp.insert_text((360, 260), "综合管理部", fontname="china-s", fontsize=13)
+    sp.draw_circle((400, 255), 45, color=(0.85, 0.1, 0.1), width=3)
+    png = sp.get_pixmap(dpi=150).tobytes("png")
+    scan = pymupdf.open()
+    page = scan.new_page(width=sp.rect.width, height=sp.rect.height)
+    page.insert_image(page.rect, stream=png)
+    page.set_rotation(90)  # 扫描时放歪了
+    scan.save(scan_path)
+    scan.close()
+    src.close()
+
+    print(">>> 18. 测试扫描件转 Word / 提取文字（自动识别、自动转正）...")
+    with open(scan_path, "rb") as f:
+        res = client.post("/api/convert/pdf-to-docx", files={"file": ("scan.pdf", f)})
+    assert res.status_code == 200 and res.json()["method"] == "ocr", res.text
+    from docx import Document as _Docx
+    from server.storage.manager import StorageManager
+    docx_text = "\n".join(p.text for p in _Docx(str(StorageManager.find_file(res.json()["filename"]))).paragraphs)
+    assert "办公地点" in docx_text and "0755" in docx_text, f"扫描件转 Word 应得到可编辑文字: {docx_text[:80]}"
+    with open(scan_path, "rb") as f:
+        res = client.post("/api/convert/pdf-to-txt", files={"file": ("scan.pdf", f)})
+    assert res.status_code == 200 and res.json()["ocr_pages"] == 1, res.text
+    print("   [OK] 扫描件转出可编辑文字:", docx_text.splitlines()[0])
+
+    print(">>> 19. 测试生成可搜索 PDF（横躺页自动摆正）...")
+    with open(scan_path, "rb") as f:
+        res = client.post("/api/ocr/searchable-pdf", files={"file": ("scan.pdf", f)})
+    assert res.status_code == 200 and res.json()["pages_straightened"] == 1, res.text
+    with pymupdf.open(str(StorageManager.find_file(res.json()["filename"]))) as d:
+        assert d[0].rotation == 0 and d[0].search_for("办公地点"), "文字层应可搜索，页面应已摆正"
+    print("   [OK] 已摆正并叠加文字层")
+
+    print(">>> 20. 测试文档阅读器：打开、页面编辑、撤销重做、替换与另存...")
+    with open(pdf1_path, "rb") as f:
+        info = client.post("/api/doc/open", files={"file": ("合同.pdf", f)}).json()
+    did = info["id"]
+    assert info["kind"] == "pdf" and info["page_count"] == 1 and not info["scanned"]
+    assert client.get(f"/api/doc/{did}/page/0?w=300").headers["content-type"] == "image/jpeg"
+    with open(scan_path, "rb") as f:
+        info = client.post(f"/api/doc/{did}/insert", files={"file": ("scan.pdf", f)}, data={"at": "1"}).json()
+    assert info["page_count"] == 2 and info["scanned_pages"] == 1
+    info = client.post(f"/api/doc/{did}/pages", json={"op": "rotate", "pages": [1], "angle": 90}).json()
+    assert info["pages"][0]["w"] > info["pages"][0]["h"]
+    info = client.post(f"/api/doc/{did}/pages", json={"op": "move", "order": [2, 1]}).json()
+    rev_moved = info["rev"]
+    info = client.post(f"/api/doc/{did}/pages", json={"op": "delete", "pages": [2]}).json()
+    assert info["page_count"] == 1 and info["undo_label"] == "删除 1 页"
+    assert client.post(f"/api/doc/{did}/pages", json={"op": "delete", "pages": [1]}).status_code == 400, "不能删光全部页"
+    info = client.post(f"/api/doc/{did}/undo").json()
+    assert info["page_count"] == 2 and info["can_redo"] and info["rev"] == rev_moved
+    info = client.post(f"/api/doc/{did}/pages", json={"op": "duplicate", "pages": [1]}).json()
+    assert info["page_count"] == 3 and not info["can_redo"], "新操作应清掉重做记录"
+    assert info["rev"] != rev_moved, "版本文件名不能复用，否则页面图片会读到旧缓存"
+    res = client.post(f"/api/doc/{did}/extract", json={"op": "extract", "pages": [1, 3]}).json()
+    assert res["page_count"] == 2
+    other = client.post("/api/doc/open-output", json={"filename": res["filename"]}).json()
+    assert other["page_count"] == 2 and other["id"] != did
+    with open(pdf1_path, "rb") as f:
+        wm = client.post("/api/pdf/watermark/add", files={"file": ("x.pdf", f)}, data={"text": "样张"}).json()
+    info = client.post(f"/api/doc/{did}/apply", json={"filename": wm["filename"], "label": "添加水印"}).json()
+    assert info["page_count"] == 1 and info["version_label"] == "添加水印"
+    texts = client.get(f"/api/doc/{did}/text").json()["pages"]
+    assert "Purchase Order" in texts[0]["text"]
+    file_res = client.get(f"/api/doc/{did}/file")
+    assert file_res.status_code == 200 and "attachment" in file_res.headers["content-disposition"]
+
+    # 扫描件：识别文字作为新版本，可撤销
+    with open(scan_path, "rb") as f:
+        sinfo = client.post("/api/doc/open", files={"file": ("scan.pdf", f)}).json()
+    assert sinfo["scanned"]
+    sinfo = client.post(f"/api/doc/{sinfo['id']}/ocr").json()
+    assert not sinfo["scanned"] and "摆正" in sinfo["message"], sinfo
+    # 图片：旋转 + 识别
+    with open(scan_path, "rb") as f:
+        with pymupdf.open(stream=f.read(), filetype="pdf") as d:
+            img_bytes = d[0].get_pixmap(dpi=120).tobytes("png")
+    iinfo = client.post("/api/doc/open", files={"file": ("拍照.png", img_bytes)}).json()
+    assert iinfo["kind"] == "image"
+    w0 = iinfo["pages"][0]["w"]
+    iinfo = client.post(f"/api/doc/{iinfo['id']}/pages", json={"op": "rotate", "angle": 90}).json()
+    assert iinfo["pages"][0]["h"] == w0
+    itext = client.get(f"/api/doc/{iinfo['id']}/text?ocr=1").json()["pages"][0]["text"]
+    assert "办公地点" in itext, itext
+    # 加密 PDF：输入密码后解开
+    enc_path = os.path.join(temp_dir, "enc.pdf")
+    with pymupdf.open(pdf1_path) as d:
+        d.save(enc_path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="1234", owner_pw="1234")
+    with open(enc_path, "rb") as f:
+        einfo = client.post("/api/doc/open", files={"file": ("enc.pdf", f)}).json()
+    assert einfo["encrypted"]
+    assert client.post(f"/api/doc/{einfo['id']}/unlock", json={"password": "0000"}).status_code == 400
+    einfo = client.post(f"/api/doc/{einfo['id']}/unlock", json={"password": "1234"}).json()
+    assert not einfo["encrypted"] and einfo["page_count"] == 1
+    assert client.get("/api/doc/notexist0000/page/0").status_code == 404
+    print("   [OK] 页面编辑、撤销重做、提取另存、替换结果、扫描件识别、图片旋转、密码文档均正常")
+
     print("\n==========================================")
-    print(" 全部 17 项功能自动化测试通过！")
+    print(" 全部 20 项功能自动化测试通过！")
     print("==========================================")
 
 if __name__ == "__main__":

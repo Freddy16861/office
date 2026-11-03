@@ -26,15 +26,15 @@ def _read_text_file(path: str) -> str:
 
 def _pdf_lines(path: str, ocr_if_empty: bool) -> List[str]:
     lines: List[str] = []
+    from server.services.ocr_service import OCRService
     with pymupdf.open(path) as doc:
         for i, page in enumerate(doc):
-            lines.extend(f"[第{i + 1}页] {ln}" for ln in page.get_text().splitlines() if ln.strip())
-    if not lines and ocr_if_empty:
-        # 扫描件没有文字层，退回 OCR
-        from server.services.ocr_service import OCRService
-        res = OCRService.recognize_pdf(path)
-        for p in res["pages"]:
-            lines.extend(f"[第{p['page']}页] {ln}" for ln in p["text"].splitlines() if ln.strip())
+            if ocr_if_empty and OCRService.page_needs_ocr(page):
+                # 扫描页没有文字层，逐页退回 OCR
+                text = OCRService.recognize_page(page)["full_text"]
+            else:
+                text = page.get_text()
+            lines.extend(f"[第{i + 1}页] {ln}" for ln in text.splitlines() if ln.strip())
     return lines
 
 

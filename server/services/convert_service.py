@@ -21,24 +21,37 @@ import pdfplumber
 
 class ConvertService:
     @staticmethod
-    def pdf_to_docx(input_path: str, output_path: str, start_page: Optional[int] = None, end_page: Optional[int] = None) -> Dict[str, Any]:
-        """PDF 转 Word (.docx)"""
+    def pdf_to_docx(input_path: str, output_path: str, start_page: Optional[int] = None, end_page: Optional[int] = None,
+                    mode: str = "auto") -> Dict[str, Any]:
+        """PDF 转 Word (.docx)。扫描件（页面只有图片）自动走 OCR，输出可编辑文字而不是一张图片。
+        mode: auto 自动判断 / layout 按原版式 / ocr 强制识别文字"""
         if not os.path.exists(input_path):
             raise FileNotFoundError(f"文件不存在: {input_path}")
-            
+
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-        cv = Converter(input_path)
         s_page = start_page - 1 if start_page is not None else 0
         e_page = end_page if end_page is not None else None
-        
-        try:
-            cv.convert(output_path, start=s_page, end=e_page)
-        finally:
-            cv.close()
-            
+
+        from server.services.ocr_service import OCRService
+        use_ocr = mode == "ocr" or (mode == "auto" and OCRService.pdf_is_scanned(input_path, s_page, e_page))
+        if use_ocr:
+            with pymupdf.open(input_path) as doc:
+                last = min(e_page if e_page is not None else len(doc), len(doc))
+            res = OCRService.recognize_pdf(input_path, pages=list(range(s_page, last)))
+            OCRService.export_ocr_to_docx(res["pages"], output_path)
+            method = "ocr"
+        else:
+            cv = Converter(input_path)
+            try:
+                cv.convert(output_path, start=s_page, end=e_page)
+            finally:
+                cv.close()
+            method = "layout"
+
         return {
             "output_path": output_path,
-            "file_size": os.path.getsize(output_path)
+            "file_size": os.path.getsize(output_path),
+            "method": method,
         }
 
     @staticmethod
@@ -176,21 +189,28 @@ class ConvertService:
 
     @staticmethod
     def pdf_to_txt(input_path: str, output_path: str) -> Dict[str, Any]:
-        """提取 PDF 全部文本内容为纯文本 (.txt)"""
+        """提取 PDF 全部文本为 .txt；没有文字层的扫描页自动 OCR"""
         if not os.path.exists(input_path):
             raise FileNotFoundError(f"文件不存在: {input_path}")
-            
-        doc = pymupdf.open(input_path)
+
+        from server.services.ocr_service import OCRService
         full_text = []
-        for i, page in enumerate(doc):
-            full_text.append(f"--- 第 {i+1} 页 ---\n" + page.get_text())
-        doc.close()
-        
+        ocr_pages = 0
+        with pymupdf.open(input_path) as doc:
+            for i, page in enumerate(doc):
+                if OCRService.page_needs_ocr(page):
+                    text = OCRService.recognize_page(page)["full_text"]
+                    ocr_pages += 1
+                else:
+                    text = page.get_text()
+                full_text.append(f"--- 第 {i+1} 页 ---\n" + text.strip())
+
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as f:
             f.write("\n\n".join(full_text))
-            
+
         return {
             "output_path": output_path,
-            "char_count": sum(len(t) for t in full_text)
+            "char_count": sum(len(t) for t in full_text),
+            "ocr_pages": ocr_pages,
         }

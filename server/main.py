@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from server.config import DIST_DIR, FRONTEND_DIR
 from server.storage.manager import StorageManager
-from server.api import pdf_router, convert_router, ocr_router, diff_router, ai_router, system_router
+from server.api import pdf_router, convert_router, ocr_router, diff_router, ai_router, system_router, doc_router
 
 
 @asynccontextmanager
@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Local Office Suite API",
-    version="3.0.0",
+    version="3.1.0",
     description="本地 100% 离线办公微服务中台",
     lifespan=lifespan
 )
@@ -47,6 +47,7 @@ app.include_router(ocr_router)
 app.include_router(diff_router)
 app.include_router(ai_router)
 app.include_router(system_router)
+app.include_router(doc_router)
 
 
 @app.get("/api/health")
@@ -54,7 +55,7 @@ def health():
     return {
         "status": "healthy",
         "app": "Local Office Suite",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "mode": "offline",
         "features": {
             "pdf_merge": True,
@@ -73,6 +74,8 @@ def health():
             "ai_assistant": True,
             "doc_diff": True,
             "offline_ocr": True,
+            "document_viewer": True,
+            "searchable_pdf": True,
             "storage_cleaner": True
         }
     }

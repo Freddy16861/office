@@ -60,8 +60,9 @@ class StorageManager:
     def find_file(cls, filename: str) -> Path | None:
         """在 temp 目录及子目录递归查找文件"""
         target_name = Path(filename).name
+        docs_dir = TEMP_DIR / "docs"
         for p in TEMP_DIR.rglob(target_name):
-            if p.is_file():
+            if p.is_file() and docs_dir not in p.parents:
                 return p
         return None
 
@@ -70,8 +71,17 @@ class StorageManager:
         """扫描并清理超过 TTL 的孤立临时文件"""
         now = time.time()
         removed_count = 0
+        docs_dir = TEMP_DIR / "docs"
+        try:
+            from server.services.doc_session import clean_expired_sessions
+            clean_expired_sessions()
+        except Exception as e:
+            print(f"[StorageCleaner] Doc session clean error: {e}")
         try:
             for item in TEMP_DIR.rglob("*"):
+                # 打开中的文档由文档会话自己按最后访问时间清理
+                if item == docs_dir or docs_dir in item.parents:
+                    continue
                 if item.is_file():
                     file_age = now - item.stat().st_mtime
                     if file_age > TEMP_FILE_TTL_SECONDS:

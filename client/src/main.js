@@ -7,10 +7,11 @@ import './styles/tokens.css';
 import './styles/app.css';
 
 import { ApiClient } from './utils/api-client.js';
-import { state, history } from './state.js';
+import { state, history, recentDocs } from './state.js';
 import { $, $$ } from './ui.js';
 import { renderHome, renderAllTools } from './views/home.js';
 import { renderTool } from './views/tool.js';
+import { renderDoc } from './views/doc.js';
 import { renderAi } from './views/ai.js';
 import { renderHistory } from './views/history.js';
 import { renderSettings } from './views/settings.js';
@@ -27,9 +28,11 @@ function route() {
   view.scrollTop = 0;
 
   const active = name === 'tool' ? 'tools' : (name || 'home');
+  updateDocNav(name === 'doc' ? arg : null);
   $$('.side .nav').forEach((a) => a.classList.toggle('active', a.dataset.route === active));
 
-  if (name === 'tool') cleanup = renderTool(view, decodeURIComponent(arg || ''));
+  if (name === 'doc') cleanup = renderDoc(view, arg || '');
+  else if (name === 'tool') cleanup = renderTool(view, decodeURIComponent(arg || ''));
   else if (name === 'tools') cleanup = renderAllTools(view);
   else if (name === 'ai') cleanup = renderAi(view);
   else if (name === 'history') cleanup = renderHistory(view);
@@ -47,6 +50,15 @@ export function updateHistoryCount() {
   el.textContent = n;
 }
 window.addEventListener('history-changed', updateHistoryCount);
+
+/** 侧栏「文档」入口：指向正在看或最近打开的文档 */
+function updateDocNav(openId) {
+  const nav = $('#doc-nav');
+  const last = openId || (recentDocs.list()[0] || {}).id;
+  nav.hidden = !last;
+  if (last) nav.href = `#/doc/${last}`;
+}
+window.addEventListener('docs-changed', () => updateDocNav(location.hash.startsWith('#/doc/') ? location.hash.split('/')[2] : null));
 
 function initTheme() {
   $('#theme-toggle').addEventListener('click', () => {

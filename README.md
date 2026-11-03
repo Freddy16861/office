@@ -1,4 +1,4 @@
-# 办公助手 (Local Office Assistant) 3.0
+# 办公助手 (Local Office Assistant) 3.1
 
 在本机运行的离线办公助手。所有工具都在这台电脑上处理文件，不联网；AI 助手可以接本机模型（Ollama / LM Studio），也可以按需接在线接口。
 
@@ -7,12 +7,23 @@
 ## 怎么用
 
 1. 双击 `start-server.bat`，浏览器会自动打开 `http://127.0.0.1:4932/`。
-2. 在「工作台」拖入文件，它会按文件类型推荐工具；也可以从「全部工具」里直接选。
-3. 处理完成后可以**下载**、**预览**，或者点「继续处理」把结果直接交给下一个工具（比如合并 → 压缩 → 加水印），不用先下载再上传。
-4. 单文件工具一次放入多个文件时，会逐个**批量处理**。
+2. 在「工作台」拖入一个文件，它会直接在**阅读器**里打开：
+   - 上方功能区按文件类型给出能做的事（PDF：页面 / 转换 / 识别与 AI / 保护与水印；图片、Word、Excel、PPT 各有自己的一组）；
+   - 左侧缩略图可以点选页（Ctrl / Shift 多选）、拖动调整顺序，按 Delete 删除；鼠标移到页面上也有旋转、删除按钮；
+   - 旋转、删页、排序、插入文件、复制页立即生效，**Ctrl+Z 撤销、Ctrl+Y 重做**，右上角下载修改后的文件；
+   - 转 Word、压缩、加水印等在右侧面板设置后执行，结果可以「打开」继续处理，压缩 / 水印这类结果还能「替换当前文档」（同样可撤销）。
+3. 一次拖入多个文件时，可以合并成一个 PDF、图片合成 PDF、两份文件比对，或逐个打开。
+4. 「最近打开」保留 24 小时；「全部工具」里仍可以直接用单个工具批量处理多个文件。
 5. 「处理记录」里能找回 2 小时内的成果文件（记录只保存在本机浏览器）。
 
-## 全部工具（24 个）
+### 扫描件和拍照件
+
+- 打开扫描件时阅读器会提示「这是扫描件」，点**识别文字**会给 PDF 加上隐藏文字层：外观不变，下载后可以选择、复制、搜索文字。
+- **转 Word** 默认「自动判断」：扫描件会先识别再生成可编辑的 Word（保留标题居中、落款右对齐、段落缩进），不会再只得到一张图片。
+- 识别使用 PP-OCRv5，并做了两件事：用红色通道识别，**盖在文字上的红章不影响识字**；自动判断页面方向，**横躺、倒置的扫描页会先摆正**再识别。
+- 「提取文字」、文档比对、AI 助手遇到扫描页都会自动识别。
+
+## 全部工具（25 个）
 
 | 分组 | 工具 |
 | --- | --- |
@@ -21,7 +32,7 @@
 | 页面整理 | 合并（可拖动排序）、拆分、提取页面、删除页面、旋转页面（90° / 180° / 270°，可只转部分页）、压缩（三档力度）。提取、删除、旋转都可以在**页面缩略图**上点选页码 |
 | 水印与印章 | 添加水印（文字、透明度、字号、角度）、去除文字水印、去除红色印章 |
 | 密码与权限 | 解除编辑限制（不用原密码）、**设置打开密码**（PDF 用 AES-256，Word / Excel / PPT 用 Office 标准加密）、移除打开密码、找回打开密码 |
-| 识别、比对与 AI | 文字识别 OCR（可复制、导出 Word、交给 AI）、**文档比对**（PDF / Word / Excel / PPT / 文本可以混着比，报告里统计新增、删除和修改的行数）、AI 读文档 |
+| 识别、比对与 AI | 文字识别 OCR（可复制、导出 Word、交给 AI）、**扫描件转可搜索 PDF**、**文档比对**（PDF / Word / Excel / PPT / 文本可以混着比，报告里统计新增、删除和修改的行数）、AI 读文档 |
 
 ### 能力边界
 
@@ -61,6 +72,21 @@
 | POST | `/api/ai/run` | 表单字段：`file` 或 `text`，`task`（summarize / extract / translate / polish / ask / custom），`question`，`target_lang` |
 | POST | `/api/system/export-docx` | 把 Markdown 文字（AI 回答、OCR 结果）导出为 Word |
 
+### 文档阅读器接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/doc/open` | 上传并打开文档，返回 `id`、页数、每页尺寸、是否扫描件 / 加密 |
+| POST | `/api/doc/open-output` | 把某个处理结果作为新文档打开 |
+| GET | `/api/doc/{id}/page/{n}?w=900` | 第 n 页（从 0 开始）渲染成 JPEG |
+| POST | `/api/doc/{id}/pages` | `op`：rotate / delete / move / duplicate / insert-blank，页码从 1 开始 |
+| POST | `/api/doc/{id}/insert` | 在第 `at` 页后插入 PDF 或图片 |
+| POST | `/api/doc/{id}/undo`、`/redo` | 撤销 / 重做 |
+| POST | `/api/doc/{id}/apply` | 用处理结果替换当前文档（新版本，可撤销） |
+| POST | `/api/doc/{id}/ocr` | 扫描件加文字层（自动摆正方向） |
+| GET | `/api/doc/{id}/text` | 逐页文字；`?ocr=1` 时识别扫描页 |
+| GET | `/api/doc/{id}/file` | 下载当前版本 |
+
 要新增一种内置任务，在 `server/services/ai_service.py` 的 `TASKS` 里加一项，再在 `client/src/views/ai.js` 的 `TASKS` 里加一个按钮。
 
 ---
@@ -76,7 +102,7 @@
 | 健康检测 | `http://127.0.0.1:4932/api/health` |
 | 本机能力（转换引擎、AI 状态） | `http://127.0.0.1:4932/api/system/capabilities` |
 | 运行日志 | `.local-server/office-service.stdout.log`、`.local-server/office-service.stderr.log` |
-| 临时文件 | `server/storage/temp/`（2 小时后自动清理） |
+| 临时文件 | `server/storage/temp/`（成果文件 2 小时后清理；打开的文档在 `docs/` 下，24 小时未访问后清理） |
 | 本地设置 | `server/data/settings.json` |
 
 ## 开发
@@ -89,8 +115,8 @@ npm test
 
 - `npm run build`：构建前端到 `client/dist`（服务直接托管这个目录）。**修改前端后要重新构建**，刷新页面即可生效。
 - `npm run dev`：Vite 开发服务器 `http://127.0.0.1:3000`，`/api` 会转发到 4932 端口，需要先启动后端。
-- `npm test`：运行 `test_suite.py` 里的 17 项接口测试；AI 部分使用本机模拟接口，不需要真实模型。
-- 后端依赖见 `server/requirements.txt`；Office 转 PDF 的 COM 方式需要 `pywin32`（仅 Windows）。
+- `npm test`：运行 `test_suite.py` 里的 20 项接口测试（含扫描件识别、方向纠正、阅读器编辑）；AI 部分使用本机模拟接口，不需要真实模型。
+- 后端依赖见 `server/requirements.txt`；Office 转 PDF 的 COM 方式需要 `pywin32`（仅 Windows）。OCR 模型（PP-OCRv5）由 `rapidocr` 首次运行时下载，之后完全离线。
 
 ### 目录
 
@@ -98,10 +124,12 @@ npm test
 client/src/
   main.js          外壳：路由、主题、服务状态
   tools.js         全部工具的声明（分组、接受的格式、接口、参数）——新增工具主要改这里
-  views/           工作台、工具页（通用）、AI 助手、处理记录、设置
+  views/           工作台、阅读器（doc.js）、工具页（通用）、AI 助手、处理记录、设置
+  docs.js          打开文档 / 打开处理结果
   ui.js state.js   拖放、预览、文件列表；跨页面状态与处理记录
 server/
   api/             路由：pdf / convert / ocr / diff / ai / system
-  services/        处理逻辑；text_extract.py 统一提取各类文档的文字
+  services/        处理逻辑；text_extract.py 统一提取各类文档的文字；
+                   ocr_service.py 识别、版面还原、可搜索 PDF；doc_session.py 打开的文档与版本
   settings_store.py  本地设置读写
 ```
