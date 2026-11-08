@@ -4,11 +4,165 @@ Automated Test Suite for Value-Added Office Toolbox
 """
 
 import os
+import cv2
+import numpy as np
 import pymupdf
+from docx import Document
+from docx.oxml import parse_xml
 from fastapi.testclient import TestClient
 from server.main import app
+from server.services.pdf_service import PDFService
+from server.storage.manager import StorageManager
 
 client = TestClient(app)
+
+def _body_pdf(path, pages=3):
+    doc = pymupdf.open()
+    for n in range(pages):
+        page = doc.new_page()
+        for i in range(45):
+            page.insert_text((50, 60 + i * 16), f"Page {n + 1} line {i + 1} contract clause alpha beta gamma delta epsilon zeta", fontsize=11)
+    doc.save(path)
+    doc.close()
+
+
+def _word_counts(path):
+    with pymupdf.open(path) as doc:
+        return [len(page.get_text("words")) for page in doc]
+
+
+def _analyze(path):
+    with open(path, "rb") as f:
+        res = client.post("/api/pdf/watermark/analyze", files={"file": (os.path.basename(path), f)})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _clean(token, **body):
+    res = client.post("/api/pdf/watermark/clean", json={"token": token, **body})
+    assert res.status_code == 200, res.text
+    found = StorageManager.find_file(res.json()["filename"])
+    assert found, "结果文件应当存在"
+    return res.json(), str(found)
+
+
+def check_doc_watermark(temp_dir):
+    body = os.path.join(temp_dir, "wm_body.pdf")
+    _body_pdf(body)
+    expected = _word_counts(body)
+
+    # 斜放半透明文字水印：不输入任何文字也能找到；正文一个词都不能少（旧实现会删掉约一半）
+    text_pdf = os.path.join(temp_dir, "wm_text.pdf")
+    PDFService.add_watermark(body, text_pdf, "CONFIDENTIAL", font_size=60)
+    data = _analyze(text_pdf)
+    picked = [c for c in data["candidates"] if c["preselect"]]
+    assert len(picked) == 1 and picked[0]["text"] == "CONFIDENTIAL" and picked[0]["every_page"], data
+    page = client.get(f"/api/pdf/watermark/session/{data['token']}/page/0", params={"keys": [picked[0]["key"]]})
+    assert page.status_code == 200 and page.headers["content-type"] == "image/jpeg"
+    res, out = _clean(data["token"], keys=[picked[0]["key"]])
+    assert res["removed_objects"] == 1
+    assert _word_counts(out) == expected, _word_counts(out)
+    with pymupdf.open(out) as doc:
+        assert not any("CONFIDENTIAL" in p.get_text() for p in doc)
+
+    # 重复出现的图片：列出但不默认勾选（可能是页眉 Logo）；勾选后才删除
+    mark = np.zeros((200, 600, 4), np.uint8)
+    cv2.putText(mark, "DRAFT", (60, 150), cv2.FONT_HERSHEY_SIMPLEX, 5, (160, 160, 160, 110), 12)
+    png = cv2.imencode(".png", mark)[1].tobytes()
+    image_pdf = os.path.join(temp_dir, "wm_image.pdf")
+    with pymupdf.open(body) as doc:
+        for p in doc:
+            p.insert_image(pymupdf.Rect(100, 300, 500, 433), stream=png, overlay=True)
+        doc.save(image_pdf)
+    data = _analyze(image_pdf)
+    images = [c for c in data["candidates"] if c["kind"] == "image"]
+    assert len(images) == 1 and not images[0]["preselect"] and images[0]["every_page"], data
+    _, out = _clean(data["token"], keys=[images[0]["key"]])
+    assert _word_counts(out) == expected
+    with pymupdf.open(out) as doc:
+        assert not any(p.get_images() for p in doc), "图片水印应被删除"
+
+    # 扫描件：框选后水印变回纸色，压在下面的文字和 OCR 文字层都保留
+    paper = 250
+    scan = np.full((1100, 850, 3), paper, np.uint8)
+    for y in range(80, 1060, 40):
+        cv2.putText(scan, "Scanned contract clause 12345", (40, y), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 30), 2)
+    clean_scan = scan.copy()
+    stroke = np.zeros(scan.shape[:2], np.uint8)
+    cv2.putText(stroke, "SAMPLE", (120, 560), cv2.FONT_HERSHEY_SIMPLEX, 4, 255, 8)
+    light = (stroke > 0) & (scan.mean(axis=2) > 128)
+    scan[light] = (205, 205, 205)
+    scan_pdf = os.path.join(temp_dir, "wm_scan.pdf")
+    doc = pymupdf.open()
+    for _ in range(2):
+        p = doc.new_page(width=612, height=792)
+        p.insert_image(p.rect, stream=cv2.imencode(".png", scan)[1].tobytes())
+        p.insert_text((40, 60), "OCR layer text", fontsize=11, render_mode=3)
+    doc.save(scan_pdf)
+    doc.close()
+    data = _analyze(scan_pdf)
+    assert data["scanned"], data
+    region = {"page": 0, "x": 90 / 850, "y": 440 / 1100, "w": 620 / 850, "h": 160 / 1100}
+    res, out = _clean(data["token"], regions=[region])
+    assert res["cleaned_pages"] == 1
+    with pymupdf.open(out) as doc:
+        assert "OCR layer text" in doc[0].get_text(), "OCR 文字层应保留"
+        info = doc[0].get_images(full=True)
+        assert len(info) == 1, "应就地替换图片，而不是把整页转成图片"
+        fixed = pymupdf.Pixmap(doc, info[0][0])
+        arr = np.frombuffer(fixed.samples, np.uint8).reshape(fixed.h, fixed.w, fixed.n)[..., :3]
+        assert (fixed.w, fixed.h) == (850, 1100), "应保持原分辨率"
+    assert arr[light].mean() > paper - 15, "水印应变回纸色"
+    ink = (stroke > 0) & (clean_scan.mean(axis=2) < 80)
+    assert ink.sum() > 50 and arr[ink].mean() < 110, "水印下的文字应保留"
+    box = np.zeros(scan.shape[:2], bool)
+    box[440:600, 90:710] = True
+    assert np.abs(arr[~cv2.dilate(box.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)].astype(int) - clean_scan[~cv2.dilate(box.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)].astype(int)).max() <= 12, "框外不应变化"
+    res, _ = _clean(data["token"], regions=[region], all_pages=True)
+    assert res["cleaned_pages"] == 2
+
+    # Word：页眉里的水印删除，正文保留
+    word_path = os.path.join(temp_dir, "wm_word.docx")
+    word = Document()
+    word.add_paragraph("Body paragraph stays")
+    para = word.sections[0].header.paragraphs[0]
+    pict = parse_xml(
+        '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><w:pict>'
+        '<v:shape id="PowerPlusWaterMarkObject1" style="position:absolute;z-index:-1"><v:textpath string="内部资料"/></v:shape>'
+        '</w:pict></w:r>'
+    )
+    para._p.append(pict)
+    word.save(word_path)
+    data = _analyze(word_path)
+    assert data["kind"] == "docx" and data["candidates"][0]["text"] == "内部资料" and data["candidates"][0]["preselect"], data
+    _, out = _clean(data["token"], keys=[data["candidates"][0]["key"]])
+    assert out.endswith(".docx")
+    result = Document(out)
+    assert result.paragraphs[0].text == "Body paragraph stays"
+    assert "PowerPlusWaterMarkObject" not in result.sections[0].header._element.xml
+
+    # 结果能替换阅读器里打开的文档
+    with open(text_pdf, "rb") as f:
+        did = client.post("/api/doc/open", files={"file": ("x.pdf", f)}).json()["id"]
+    data = _analyze(text_pdf)
+    res, _ = _clean(data["token"], keys=[c["key"] for c in data["candidates"] if c["preselect"]])
+    info = client.post(f"/api/doc/{did}/apply", json={"filename": res["filename"], "tool": "remove-watermark"}).json()
+    assert info["page_count"] == 3
+
+    # 失败时说清原因
+    assert client.post("/api/pdf/watermark/clean", json={"token": "0" * 32}).status_code == 400
+    assert client.post("/api/pdf/watermark/clean", json={"token": "../../etc"}).status_code == 400
+    assert client.get(f"/api/pdf/watermark/session/{'0' * 32}/page/0").status_code == 400
+    assert client.post("/api/pdf/watermark/analyze", files={"file": ("a.txt", b"x")}).status_code == 400
+    data = _analyze(text_pdf)
+    assert client.post("/api/pdf/watermark/clean", json={"token": data["token"]}).status_code == 400
+    locked = os.path.join(temp_dir, "wm_locked.pdf")
+    with pymupdf.open(body) as doc:
+        doc.save(locked, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="1", owner_pw="2")
+    with open(locked, "rb") as f:
+        res = client.post("/api/pdf/watermark/analyze", files={"file": ("locked.pdf", f)})
+    assert res.status_code == 400 and "密码" in res.json()["detail"], res.text
+
 
 def run_tests():
     print(">>> 1. 测试健康检查 API...")
@@ -88,11 +242,9 @@ def run_tests():
     assert res.status_code == 200, res.text
     print("   [OK] 添加水印成功")
 
-    print(">>> 9. 测试矢量水印擦除...")
-    with open(pdf1_path, "rb") as f:
-        res = client.post("/api/pdf/watermark/remove", files={"file": ("test1.pdf", f, "application/pdf")}, data={"keywords": "Purchase"})
-    assert res.status_code == 200, res.text
-    print("   [OK] 矢量水印擦除成功")
+    print(">>> 9. 测试文档去水印（PDF 对象 / 扫描件框选 / Word）...")
+    check_doc_watermark(temp_dir)
+    print("   [OK] 文档去水印成功，正文完好")
 
     print(">>> 10. 测试免密解除打印与复制限制...")
     perm_doc = pymupdf.open()

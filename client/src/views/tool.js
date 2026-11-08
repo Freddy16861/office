@@ -14,6 +14,7 @@ import {
   canPreview, parsePages, formatPages, copyText,
 } from '../ui.js';
 import { toolHref } from './home.js';
+import { renderWatermarkTool } from './watermark.js';
 import { t } from '../i18n/index.js';
 
 export function fieldHtml(f) {
@@ -105,6 +106,7 @@ export function renderTool(view, id) {
     location.replace(toolHref(tool));
     return null;
   }
+  if (tool.custom === 'watermark') return renderWatermarkTool(view, tool);
 
   const group = GROUPS.find((g) => g.id === tool.group);
   const isCompare = tool.custom === 'compare';

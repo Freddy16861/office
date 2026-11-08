@@ -7,10 +7,12 @@ import os
 import uuid
 import zipfile
 from typing import List, Optional, Set
-from fastapi import APIRouter, File, UploadFile, Form, HTTPException
+from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 
 from server.services.pdf_service import PDFService
 from server.services.watermark_service import WatermarkService
+from server.services.doc_watermark import DocWatermarkService, WatermarkError
 from server.services.office_security_service import OfficeSecurityService
 from server.storage.manager import StorageManager
 
@@ -309,20 +311,47 @@ def add_watermark(
     }
 
 
-@router.post("/watermark/remove")
-def remove_watermark(file: UploadFile = File(...), keywords: str = Form(...)):
-    """无损矢量去水印"""
-    input_path = StorageManager.save_upload_file(file, "wm_clean_input")
-    out_name = StorageManager.output_name(file.filename, "去水印", ".pdf")
-    out_path = StorageManager.allocate_output_path(out_name)
-    kw_list = [k.strip() for k in keywords.split(",") if k.strip()]
-    res = WatermarkService.remove_text_watermark_vector(input_path, out_path, keywords=kw_list)
-    return {
-        "status": "success",
-        "filename": out_name,
-        "download_url": f"/api/download/{out_name}",
-        "removed_instances": res["removed_instances"]
-    }
+class WatermarkRegion(BaseModel):
+    """框选区域：page 从 0 开始，其余是相对页面宽高的比例"""
+    page: int = Field(ge=0)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(gt=0, le=1)
+    h: float = Field(gt=0, le=1)
+
+
+class WatermarkCleanBody(BaseModel):
+    token: str
+    keys: List[str] = []
+    regions: List[WatermarkRegion] = []
+    all_pages: bool = False
+
+
+def _watermark_call(action):
+    try:
+        return action()
+    except WatermarkError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/watermark/analyze")
+def analyze_watermark(file: UploadFile = File(...)):
+    """第一步：分析 PDF / Word 里像水印的对象，返回候选列表和后续操作用的 token"""
+    return _watermark_call(lambda: DocWatermarkService.analyze(file))
+
+
+@router.get("/watermark/session/{token}/page/{index}")
+def watermark_page(token: str, index: int, keys: List[str] = Query(default=[])):
+    """页面预览（去掉 keys 后的样子），也是框选用的底图"""
+    data = _watermark_call(lambda: DocWatermarkService.render_page(token, index, keys))
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/watermark/clean")
+def clean_watermark(body: WatermarkCleanBody):
+    """第二步：删除勾选的水印对象，修补框选区域"""
+    regions = [r.model_dump() for r in body.regions]
+    return _watermark_call(lambda: DocWatermarkService.clean(body.token, body.keys, regions, body.all_pages))
 
 
 @router.post("/to-images")

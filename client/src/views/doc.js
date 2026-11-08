@@ -4,7 +4,7 @@
  * 中间连续阅读，右侧面板显示工具设置、处理结果、文字和 AI。页面编辑立即生效，可撤销 / 重做。
  */
 
-import { TOOL_MAP, extOf, kindLabel, VIEWABLE } from '../tools.js';
+import { TOOL_MAP, WORD_DOCS, extOf, kindLabel, VIEWABLE } from '../tools.js';
 import { state, handOff, history, recentDocs } from '../state.js';
 import { ApiClient } from '../utils/api-client.js';
 import { escapeHtml, formatBytes } from '../utils/file-helper.js';
@@ -12,6 +12,7 @@ import { $, $$, html, toast, openPreview, outputUrl, canPreview, renderMarkdown,
 import { docFile, openOutput } from '../docs.js';
 import { fieldHtml, collectFields } from './tool.js';
 import { toolHref } from './home.js';
+import { openWatermarkDialog } from './watermark.js';
 import { t, tOr, text, onLanguageChange, applyTranslations } from '../i18n/index.js';
 import { TARGET_LANGS, replyLang } from './ai.js';
 
@@ -84,6 +85,7 @@ function ribbonFor(info) {
         { ...tool('unlock'), icon: '⊘', label: t('doc.btn.unlock') },
       ] : []),
       ...(['.doc', '.xls', '.ppt'].includes(ext) ? [{ ...tool('remove-password'), icon: '⚷', label: t('doc.btn.removePassword') }] : []),
+      ...(WORD_DOCS.includes(ext) ? [{ ...tool('remove-watermark'), icon: '⌀', label: t('doc.btn.removeWatermark') }] : []),
     ] });
     tabs.push({ id: 'recognize', name: t('doc.tab.textAi'), items: [
       { act: 'text', icon: '≡', label: t('doc.btn.viewText') },
@@ -700,7 +702,23 @@ export function renderDoc(view, id) {
 
   function openTool(tool) {
     if (tool.id === 'ai') return showPanel({ type: 'ai' });
+    if (tool.custom === 'watermark') return openWatermark(tool);
     showPanel({ type: 'tool', tool });
+  }
+
+  async function openWatermark(tool) {
+    try {
+      const file = await docFile(info);
+      openWatermarkDialog({
+        file, tool,
+        onResult: (res) => {
+          addResult({ title: res.filename, info: () => tool.info(res), filename: res.filename, tool });
+          history.add({ tool: tool.id, toolName: tool.name, input: info.name, filename: res.filename, info: tool.info(res) });
+        },
+      });
+    } catch (err) {
+      toast(err.message, 'error');
+    }
   }
 
   function addResult(r) {

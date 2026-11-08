@@ -1,51 +1,15 @@
 """
 Watermark Service
-矢量水印无损擦除 (PDF Redaction) 与扫描件公章图像修复 (Inpainting)
+扫描图片的红色印章修复 (Inpainting)。文档去水印见 doc_watermark 包。
 """
 
 import os
-from typing import Dict, Any, List, Optional
-import pymupdf
+from typing import Dict, Any
 import cv2
 import numpy as np
 
 
 class WatermarkService:
-    @staticmethod
-    def remove_text_watermark_vector(
-        input_path: str,
-        output_path: str,
-        keywords: Optional[List[str]] = None
-    ) -> Dict[str, Any]:
-        """矢量文本水印无损剔除"""
-        if not os.path.exists(input_path):
-            raise FileNotFoundError(f"文件不存在: {input_path}")
-            
-        doc = pymupdf.open(input_path)
-        removed_count = 0
-        
-        for page in doc:
-            text_instances = []
-            if keywords:
-                for kw in keywords:
-                    matches = page.search_for(kw)
-                    text_instances.extend(matches)
-            
-            for rect in text_instances:
-                page.add_redact_annot(rect, fill=False)
-                removed_count += 1
-                
-            page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE)
-            
-        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-        doc.save(output_path, garbage=4, deflate=True)
-        doc.close()
-        
-        return {
-            "output_path": output_path,
-            "removed_instances": removed_count
-        }
-
     @staticmethod
     def remove_red_stamp_image(input_img_path: str, output_img_path: str) -> Dict[str, Any]:
         """扫描件红色印章修复"""

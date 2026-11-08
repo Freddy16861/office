@@ -10,6 +10,8 @@ import { t } from './i18n/index.js';
 export const PDF = ['.pdf'];
 export const IMAGES = ['.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff'];
 export const OFFICE = ['.doc', '.docx', '.rtf', '.odt', '.wps', '.xls', '.xlsx', '.xlsm', '.csv', '.ods', '.et', '.ppt', '.pptx', '.odp', '.dps'];
+export const WORD_DOCS = ['.docx', '.doc', '.wps', '.rtf'];
+export const WATERMARK_DOCS = ['.pdf', ...WORD_DOCS];
 export const OOXML = ['.docx', '.xlsx', '.xlsm', '.pptx'];
 export const OFFICE_ALL = ['.docx', '.xlsx', '.xlsm', '.pptx', '.doc', '.xls', '.ppt'];
 export const TEXT_DOCS = ['.pdf', '.docx', '.xlsx', '.xlsm', '.pptx', '.txt', '.md', '.csv'];
@@ -130,9 +132,11 @@ const TOOL_DEFS = [
   },
   {
     id: 'remove-watermark', group: 'mark', icon: '⌀',
-    accept: PDF, endpoint: '/api/pdf/watermark/remove', output: '.pdf', replaceable: true,
-    fields: [{ name: 'keywords', hint: true, type: 'text', required: true, placeholder: true }],
-    info: (r) => t('info.remove-watermark', { n: r.removed_instances }),
+    accept: WATERMARK_DOCS, custom: 'watermark', replaceable: true,
+    info: (r) => [
+      r.removed_objects ? t('info.remove-watermark.objects', { n: r.removed_objects }) : '',
+      r.cleaned_pages ? t('info.remove-watermark.pages', { n: r.cleaned_pages }) : '',
+    ].filter(Boolean).join(t('wm.sep')),
   },
   {
     id: 'remove-stamp', group: 'mark', icon: '◎',
