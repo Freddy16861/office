@@ -4,9 +4,15 @@
   "type": "module",
   "description": "本地离线办公助手：格式转换、页面整理、加解密、OCR、文档比对与可配置 AI",
   "scripts": {
+    "setup": "node scripts/manage.mjs setup",
+    "start": "node scripts/manage.mjs start",
+    "ocr:prepare": "node scripts/manage.mjs ocr",
     "dev": "vite",
     "build": "vite build",
-    "test": "d:\\office\\.venv\\Scripts\\python.exe test_suite.py"
+    "test": "node scripts/manage.mjs test"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
   },
   "devDependencies": {
     "vite": "^8.3.5"

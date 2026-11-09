@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-layout="workbench">
+<html lang="en" data-layout="workbench" data-theme="pa">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,7 +8,8 @@
     // 最先设置主题，避免刷新时闪烁
     try {
       var t = localStorage.getItem('theme');
-      if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      if (t === 'system') document.documentElement.removeAttribute('data-theme');
+      else if (t === 'pa' || t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
     } catch (_) {}
   </script>
 </head>

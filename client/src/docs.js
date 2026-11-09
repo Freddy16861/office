@@ -1,3 +1,4 @@
+import { officeUrl } from './utils/hosting.js';
 /**
  * Document helpers
  * 打开文档（本地文件或处理结果）→ 进入阅读器
@@ -41,7 +42,7 @@ export function bindOpenOutput(container) {
 
 /** 当前文档的文件（交给各个工具接口处理） */
 export async function docFile(info) {
-  const res = await fetch(`/api/doc/${info.id}/file`);
+  const res = await fetch(officeUrl(`/api/doc/${info.id}/file`));
   if (!res.ok) throw new Error(t('err.docGone'));
   const blob = await res.blob();
   return new File([blob], info.name, { type: blob.type });

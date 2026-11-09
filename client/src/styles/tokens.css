@@ -29,7 +29,7 @@
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]){
+  :root:not([data-theme]){
     color-scheme:dark;
     --bg:#111816; --surface:#1a2420; --input:#151e19;
     --text:#e9eee8; --muted:#a2b2a5; --line:#34423a;

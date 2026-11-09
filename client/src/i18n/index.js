@@ -65,6 +65,11 @@ export function onLanguageChange(fn) {
 }
 
 export function t(key, vars = {}) {
+  if (globalThis.__PA_OFFICE__ && key === 'home.lead') {
+    return current === 'zh-CN'
+      ? '转换文档，整理 PDF 页面，在阅读器中直接编辑并下载成果。'
+      : 'Convert documents, organize PDF pages, edit in the reader and download your files.';
+  }
   const msg = byCode.get(current).messages[key] ?? en[key];
   if (msg === undefined) {
     console.warn(`[i18n] missing key: ${key}`);

@@ -1,3 +1,4 @@
+import { officeUrl } from '../utils/hosting.js';
 /**
  * Document View
  * 打开文档后的阅读器：上方功能区按文档类型给出操作，左侧页面缩略图（点选、拖动排序），
@@ -229,7 +230,7 @@ export function renderDoc(view, id) {
     undo.title = info.can_undo ? t('doc.undoTitle', { what: verLabel(info.undo_label) }) : t('doc.nothingToUndo');
     redo.title = info.can_redo ? t('doc.redoTitle', { what: verLabel(info.redo_label) }) : t('doc.nothingToRedo');
     const save = $('#save-btn', root);
-    save.href = `/api/doc/${info.id}/file?v=${info.rev}`;
+    save.href = officeUrl(`/api/doc/${info.id}/file?v=${info.rev}`);
     save.setAttribute('download', info.name);
     save.textContent = info.modified ? t('doc.downloadModified') : t('common.download');
     document.title = `${info.name} · Froffice`;
@@ -250,7 +251,7 @@ export function renderDoc(view, id) {
       const t = it.tool ? TOOL_MAP[it.tool] : null;
       const off = busy || info.encrypted || (t && t.requires && caps && !caps[t.requires]);
       const title = t ? t.desc : it.label;
-      return html`<button type="button" class="ribbon-btn" data-item="${n++}" ${off ? 'disabled' : ''} title="${escapeHtml(title)}">
+      return html`<button type="button" class="ribbon-btn" data-office-action="${it.act || it.tool || ''}" data-item="${n++}" ${off ? 'disabled' : ''} title="${escapeHtml(title)}">
         <span class="ribbon-icon" aria-hidden="true">${it.icon}</span><span>${it.label}</span></button>`;
     }).join('');
     const pageTab = tab.items.some((it) => ['rotate-left', 'delete'].includes(it.act));
@@ -294,7 +295,7 @@ export function renderDoc(view, id) {
 
   /* ---------- 缩略图 ---------- */
   function pageSrc(i, w) {
-    return `/api/doc/${info.id}/page/${i}?w=${w}&v=${info.rev}`;
+    return officeUrl(`/api/doc/${info.id}/page/${i}?w=${w}&v=${info.rev}`);
   }
 
   function renderThumbs() {

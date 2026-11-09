@@ -1,3 +1,4 @@
+import { officeUrl } from '../utils/hosting.js';
 /**
  * 去除水印
  * 两步：上传后列出找到的水印（默认勾选可信项），页面上可框选扫描件的水印，确认后生成结果。
@@ -12,7 +13,7 @@ import { $, html, toast, bindDropzone, renderFileList } from '../ui.js';
 import { resultActions, bindResultActions } from './tool.js';
 import { t } from '../i18n/index.js';
 
-const API = '/api/pdf/watermark';
+const API = officeUrl('/api/pdf/watermark');
 const MIN_BOX = 0.01; // 小于页面 1% 的框视为误触
 
 function clip(text) {

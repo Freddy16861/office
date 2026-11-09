@@ -30,6 +30,7 @@ _com_lock = threading.Lock()
 def _find_libreoffice(custom: str = "") -> Optional[str]:
     candidates = [custom] if custom else []
     candidates += [
+        shutil.which("libreoffice") or "",
         shutil.which("soffice") or "",
         r"C:\Program Files\LibreOffice\program\soffice.exe",
         r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
@@ -107,12 +108,14 @@ class OfficeConvertService:
         soffice = _find_libreoffice(load_settings()["converter"].get("libreoffice_path", ""))
         with tempfile.TemporaryDirectory() as out_dir, tempfile.TemporaryDirectory() as profile:
             # 独立用户配置目录，避免与用户已打开的 LibreOffice 冲突
-            cmd = [soffice, "--headless", "--norestore", f"-env:UserInstallation=file:///{profile.replace(os.sep, '/')}",
+            cmd = [soffice, "--headless", "--norestore", f"-env:UserInstallation={Path(profile).resolve().as_uri()}",
                    "--convert-to", "pdf", "--outdir", out_dir, input_path]
-            subprocess.run(cmd, capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             produced = Path(out_dir) / (Path(input_path).stem + ".pdf")
-            if not produced.exists():
-                raise RuntimeError("LibreOffice 未输出 PDF")
+            if result.returncode != 0 or not produced.exists():
+                detail = (result.stderr.strip() or result.stdout.strip())[-1000:]
+                raise RuntimeError(f"LibreOffice 未输出 PDF（退出码 {result.returncode}）: {detail}")
             shutil.move(str(produced), output_path)
 
     @staticmethod

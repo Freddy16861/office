@@ -3,6 +3,7 @@
   "frontendUrl": "http://127.0.0.1:4932/",
   "requiredFiles": [
     ".venv/Scripts/python.exe",
+    "client/dist/index.html",
     "server/main.py",
     "server/config.py"
   ],

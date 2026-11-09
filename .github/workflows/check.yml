@@ -1,0 +1,37 @@
+name: Cross-platform checks
+
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.11']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: npm run setup
+      - run: npm run ocr:prepare
+      - run: npm test
+      - name: Check Windows background launcher
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          try {
+            & ./.project-launcher/server.ps1 -Action Start -NoBrowser
+            if ($LASTEXITCODE -ne 0) { throw 'Background launcher failed' }
+            $health = Invoke-RestMethod http://127.0.0.1:4932/api/health
+            if ($health.app -ne 'Froffice') { throw 'Unexpected health response' }
+          } finally {
+            & ./.project-launcher/server.ps1 -Action Stop
+          }

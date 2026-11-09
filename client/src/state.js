@@ -3,7 +3,8 @@
  * 跨页面共享的状态：待处理文件（首页放入 → 工具页接着用）、本机能力、处理记录（存在浏览器本地）。
  */
 
-const HISTORY_KEY = 'office.history.v1';
+const workspace = globalThis.__PA_OFFICE__ ? '.' + globalThis.__PA_OFFICE__.user : '';
+const HISTORY_KEY = 'office.history.v1' + workspace;
 const HISTORY_LIMIT = 80;
 // 服务端成果文件保留 2 小时，记录里据此提示是否还能下载
 export const OUTPUT_TTL_MS = 2 * 60 * 60 * 1000;
@@ -60,7 +61,7 @@ export const history = {
 };
 
 /* ---------- 最近打开的文档（服务端会话保留 24 小时） ---------- */
-const DOCS_KEY = 'office.docs.v1';
+const DOCS_KEY = 'office.docs.v1' + workspace;
 
 function readDocs() {
   try {

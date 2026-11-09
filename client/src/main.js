@@ -5,6 +5,8 @@
 
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/pa-theme.css';
+import { readTheme, setTheme, THEMES } from './theme.js';
 
 import { ApiClient } from './utils/api-client.js';
 import { state, history, recentDocs } from './state.js';
@@ -17,6 +19,14 @@ import { renderHistory } from './views/history.js';
 import { renderSettings } from './views/settings.js';
 import { t, applyTranslations, onLanguageChange, createLanguageSelect } from './i18n/index.js';
 
+const hosted = globalThis.__PA_OFFICE__;
+if (hosted) {
+  document.documentElement.dataset.paHosted = '';
+  // PA owns identity and the surrounding navigation; AI is outside this integration.
+  const style = document.createElement('style');
+  style.textContent = '[data-route="ai"], [data-tool="ai"], [data-office-action="ai"], [data-act="ai"], [data-action="ai"], [data-cmd="ai"], a[href="#/ai"], .brand-tagline, [data-i18n="brand.offline"] { display:none !important; }';
+  document.head.appendChild(style);
+}
 const view = $('#view');
 let cleanup = null;
 
@@ -36,7 +46,7 @@ function route() {
   if (name === 'doc') cleanup = renderDoc(view, arg || '');
   else if (name === 'tool') cleanup = renderTool(view, decodeURIComponent(arg || ''));
   else if (name === 'tools') cleanup = renderAllTools(view);
-  else if (name === 'ai') cleanup = renderAi(view);
+  else if (name === 'ai' && !hosted) cleanup = renderAi(view);
   else if (name === 'history') cleanup = renderHistory(view);
   else if (name === 'settings') cleanup = renderSettings(view, { onCapabilities: loadCapabilities });
   else cleanup = renderHome(view);
@@ -64,12 +74,9 @@ window.addEventListener('docs-changed', () => updateDocNav(location.hash.startsW
 
 function initTheme() {
   $('#theme-toggle').addEventListener('click', () => {
-    const root = document.documentElement;
-    const systemDark = matchMedia('(prefers-color-scheme: dark)').matches;
-    const cur = root.getAttribute('data-theme') || (systemDark ? 'dark' : 'light');
-    const next = cur === 'dark' ? 'light' : 'dark';
-    root.setAttribute('data-theme', next);
-    try { localStorage.setItem('theme', next); } catch (_) {}
+    const next = THEMES[(THEMES.indexOf(readTheme()) + 1) % THEMES.length];
+    setTheme(next);
+    $$('input[name="theme"]').forEach((radio) => { radio.checked = radio.value === next; });
   });
 }
 

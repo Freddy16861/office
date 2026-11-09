@@ -31,6 +31,9 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+from server.pa_hosting import PAHostingMiddleware
+app.add_middleware(PAHostingMiddleware)
+
 # 跨域支持
 app.add_middleware(
     CORSMiddleware,
@@ -71,7 +74,7 @@ def health():
             "images_to_pdf": True,
             "office_to_pdf": True,
             "office_encrypt": True,
-            "ai_assistant": True,
+            "ai_assistant": not bool(os.getenv("OFFICE_PA_KEY")),
             "doc_diff": True,
             "offline_ocr": True,
             "document_viewer": True,

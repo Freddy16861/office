@@ -13,7 +13,7 @@ from typing import List
 from pathlib import Path
 from fastapi import UploadFile
 
-from server.config import TEMP_DIR, TEMP_FILE_TTL_SECONDS, CLEANUP_INTERVAL_SECONDS
+from server.config import get_temp_dir, TEMP_DIR, TEMP_FILE_TTL_SECONDS, CLEANUP_INTERVAL_SECONDS
 
 
 class StorageManager:
@@ -22,13 +22,13 @@ class StorageManager:
 
     @classmethod
     def get_temp_dir(cls) -> Path:
-        os.makedirs(TEMP_DIR, exist_ok=True)
-        return TEMP_DIR
+        os.makedirs(get_temp_dir(), exist_ok=True)
+        return get_temp_dir()
 
     @classmethod
     def save_upload_file(cls, upload_file: UploadFile, subfolder: str = "uploads") -> str:
         """安全保存上传的文件至隔离目录"""
-        folder = TEMP_DIR / subfolder
+        folder = get_temp_dir() / subfolder
         os.makedirs(folder, exist_ok=True)
         
         # 安全规避特殊字符
@@ -44,7 +44,7 @@ class StorageManager:
     @classmethod
     def allocate_output_path(cls, filename: str, subfolder: str = "outputs") -> str:
         """分配一个输出文件路径"""
-        folder = TEMP_DIR / subfolder
+        folder = get_temp_dir() / subfolder
         os.makedirs(folder, exist_ok=True)
         return str(folder / filename)
 
@@ -60,8 +60,8 @@ class StorageManager:
     def find_file(cls, filename: str) -> Path | None:
         """在 temp 目录及子目录递归查找文件"""
         target_name = Path(filename).name
-        docs_dir = TEMP_DIR / "docs"
-        for p in TEMP_DIR.rglob(target_name):
+        docs_dir = get_temp_dir() / "docs"
+        for p in get_temp_dir().rglob(target_name):
             if p.is_file() and docs_dir not in p.parents:
                 return p
         return None
@@ -71,16 +71,16 @@ class StorageManager:
         """扫描并清理超过 TTL 的孤立临时文件"""
         now = time.time()
         removed_count = 0
-        docs_dir = TEMP_DIR / "docs"
+        docs_roots = [TEMP_DIR / "docs"] + list((TEMP_DIR / "workspaces").glob("*/docs"))
         try:
             from server.services.doc_session import clean_expired_sessions
-            clean_expired_sessions()
+            clean_expired_sessions(docs_roots)
         except Exception as e:
             print(f"[StorageCleaner] Doc session clean error: {e}")
         try:
             for item in TEMP_DIR.rglob("*"):
                 # 打开中的文档由文档会话自己按最后访问时间清理
-                if item == docs_dir or docs_dir in item.parents:
+                if any(item == docs_dir or docs_dir in item.parents for docs_dir in docs_roots):
                     continue
                 if item.is_file():
                     file_age = now - item.stat().st_mtime

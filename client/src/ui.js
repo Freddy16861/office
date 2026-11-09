@@ -6,6 +6,7 @@
 import { escapeHtml, formatBytes } from './utils/file-helper.js';
 import { extOf, kindLabel } from './tools.js';
 import { t } from './i18n/index.js';
+import { officeUrl } from './utils/hosting.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -33,7 +34,7 @@ export function toast(message, kind = 'info') {
 
 /* ---------- 成果文件 ---------- */
 export function outputUrl(filename, inline = false) {
-  return `/api/download/${encodeURIComponent(filename)}${inline ? '?inline=1' : ''}`;
+  return officeUrl(`/api/download/${encodeURIComponent(filename)}${inline ? '?inline=1' : ''}`);
 }
 
 export async function fetchAsFile(filename) {

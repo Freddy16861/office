@@ -1,0 +1,57 @@
+/* PA palette: navy workspaces, blue navigation and cyan accents. */
+:root[data-layout="workbench"][data-theme="pa"] {
+  color-scheme: dark;
+  --bg: #070e1c;
+  --surface: #0c182a;
+  --input: #081525;
+  --text: #edf5ff;
+  --muted: #9aacc1;
+  --line: #29415e;
+  --accent: #4fd7f2;
+  --accent-hover: #8ce9fb;
+  --accent-soft: #12344d;
+  --accent-strong: #1554ac;
+  --on-accent: #06131e;
+  --ok: #59e0b0;
+  --warn: #f0bd51;
+  --error: #ff657b;
+  --info: #79baff;
+  --ok-soft: #11382f;
+  --warn-soft: #3a2d15;
+  --error-soft: #3d1b2a;
+  --info-soft: #102c49;
+  --side-bg: #081423;
+  --side-text: #9aacc1;
+  --side-hover: #142943;
+  --side-active: #12365b;
+  --side-active-text: #ffffff;
+  --shadow: 0 12px 30px #0003;
+}
+
+:root[data-theme="pa"] .workbench {
+  background: radial-gradient(circle at 82% -12%, #164c6f55, transparent 33%),
+    radial-gradient(circle at 35% 38%, #142e4d33, transparent 42%), var(--bg);
+}
+:root[data-theme="pa"] .side {
+  background: linear-gradient(180deg, #081423ef, #091625f2);
+  border-right: 1px solid var(--line);
+}
+:root[data-theme="pa"] .brand-mark {
+  background: linear-gradient(145deg, #1a5b85, #0e2843);
+  border: 1px solid #3999d0;
+  color: #a6edff;
+  box-shadow: 0 0 18px #29b9f133;
+}
+:root[data-theme="pa"] .brand-tagline { color: #9cb4cb; }
+:root[data-theme="pa"] .side .nav.active {
+  background: linear-gradient(90deg, #175c9b, #12365b);
+  box-shadow: 0 8px 22px #006fd22b, inset 2px 0 var(--accent);
+}
+:root[data-theme="pa"] .studio-panel {
+  background: linear-gradient(145deg, #0e2035e8, #0a192ae8);
+  box-shadow: var(--shadow);
+}
+:root[data-theme="pa"] .dock-primary {
+  background: linear-gradient(135deg, #2189df, #1554ac);
+  box-shadow: 0 4px 15px #1b82dd33;
+}

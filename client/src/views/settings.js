@@ -7,6 +7,7 @@ import { ApiClient } from '../utils/api-client.js';
 import { escapeHtml } from '../utils/file-helper.js';
 import { $, html, toast } from '../ui.js';
 import { t, LANGUAGES, getDefaultLanguage, setDefaultLanguage, setLanguage } from '../i18n/index.js';
+import { readTheme, setTheme } from '../theme.js';
 
 const PRESETS = [
   { id: 'ollama', provider: 'openai', base_url: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', local: true },
@@ -134,6 +135,7 @@ export function renderSettings(view, { onCapabilities }) {
         <div class="setting-row">
           <span class="field-label">${t('settings.look.theme')}</span>
           <fieldset class="mode-switch compact" aria-label="${t('settings.look.theme')}">
+            <label><input type="radio" name="theme" value="pa"><span>${t('settings.look.pa')}</span></label>
             <label><input type="radio" name="theme" value="system"><span>${t('settings.look.system')}</span></label>
             <label><input type="radio" name="theme" value="light"><span>${t('settings.look.light')}</span></label>
             <label><input type="radio" name="theme" value="dark"><span>${t('settings.look.dark')}</span></label>
@@ -320,18 +322,18 @@ export function renderSettings(view, { onCapabilities }) {
   });
 
   /* ---------- 主题 ---------- */
-  let saved = 'system';
-  try { saved = localStorage.getItem('theme') || 'system'; } catch (_) {}
+  const saved = readTheme();
   view.querySelector(`input[name="theme"][value="${saved}"]`).checked = true;
   view.querySelectorAll('input[name="theme"]').forEach((r) => r.addEventListener('change', () => {
-    const root = document.documentElement;
-    try {
-      if (r.value === 'system') { root.removeAttribute('data-theme'); localStorage.removeItem('theme'); }
-      else { root.setAttribute('data-theme', r.value); localStorage.setItem('theme', r.value); }
-    } catch (_) {}
+    setTheme(r.value);
   }));
 
-  loadAi().catch((err) => toast(t('settings.ai.loadFailed', { msg: err.message }), 'error'));
+  if (globalThis.__PA_OFFICE__) {
+    document.querySelector('#ai-form')?.closest('section')?.setAttribute('hidden', '');
+    document.querySelector('#ai-form')?.parentElement?.setAttribute('hidden', '');
+  } else {
+    loadAi().catch((err) => toast(t('settings.ai.loadFailed', { msg: err.message }), 'error'));
+  }
   loadEngines().catch(() => { f('engine-list').innerHTML = `<li class="muted">${t('settings.engine.failed')}</li>`; });
   return null;
 }

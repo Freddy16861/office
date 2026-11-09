@@ -15,10 +15,13 @@ from typing import Any, Dict, List, Optional
 
 import pymupdf
 
-from server.config import TEMP_DIR
+from server.config import TEMP_DIR, WORKSPACE, get_temp_dir
 from server.services.office_convert_service import OFFICE_EXTS
 
 DOCS_DIR = TEMP_DIR / "docs"
+
+def docs_dir():
+    return get_temp_dir() / "docs" if WORKSPACE.get() else DOCS_DIR
 SESSION_TTL_SECONDS = 24 * 3600
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 TEXT_EXTS = {".txt", ".md", ".csv", ".json", ".log"}
@@ -57,7 +60,7 @@ class DocSession:
         if not doc_id.isalnum():
             raise DocError("文档编号无效")
         self.id = doc_id
-        self.dir = DOCS_DIR / doc_id
+        self.dir = docs_dir() / doc_id
         meta_path = self.dir / "meta.json"
         if not meta_path.exists():
             raise DocError("文档已关闭或已过期，请重新打开")
@@ -98,7 +101,7 @@ class DocSession:
     @classmethod
     def create(cls, src: Path, name: str) -> "DocSession":
         doc_id = uuid.uuid4().hex[:16]
-        folder = DOCS_DIR / doc_id
+        folder = docs_dir() / doc_id
         folder.mkdir(parents=True, exist_ok=True)
         ext = Path(name).suffix.lower()
         first = f"v0{ext}"
@@ -377,11 +380,9 @@ class DocSession:
         return res
 
 
-def clean_expired_sessions():
-    if not DOCS_DIR.exists():
-        return
+def clean_expired_sessions(roots=None):
     now = time.time()
-    for folder in DOCS_DIR.iterdir():
+    for folder in (folder for root in (roots or [docs_dir()]) if root.exists() for folder in root.iterdir()):
         meta = folder / "meta.json"
         try:
             age = now - (meta.stat().st_mtime if meta.exists() else folder.stat().st_mtime)

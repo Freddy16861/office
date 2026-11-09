@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 from fastapi import UploadFile
 
-from server.config import TEMP_DIR
+from server.config import get_temp_dir, TEMP_DIR
 from server.storage.manager import StorageManager
 
 from . import docx_doc, pdf_doc
@@ -63,7 +63,7 @@ _PDFS = _PdfCache()
 
 
 def _session_file(token: str) -> Path:
-    folder = TEMP_DIR / SESSIONS_DIR / token if TOKEN.match(token or "") else None
+    folder = get_temp_dir() / SESSIONS_DIR / token if TOKEN.match(token or "") else None
     files = [p for p in folder.iterdir() if p.is_file()] if folder and folder.is_dir() else []
     if not files:
         raise WatermarkError("这份文件的分析结果已过期，请重新上传。")

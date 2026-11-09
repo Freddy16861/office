@@ -8,7 +8,7 @@
   --side-bg:#0e1917; --side-text:#93aaa1; --side-hover:#1d3530; --side-active:#24413a; --side-active-text:#e9f6f0;
 }
 @media (prefers-color-scheme:dark){
-  :root[data-layout="workbench"]:not([data-theme="light"]){
+  :root[data-layout="workbench"]:not([data-theme]){
     --bg:#111816; --surface:#1a2420; --input:#151e19; --text:#e9eee8; --muted:#a2b2a5; --line:#34423a;
     --accent:#9ad7ad; --accent-hover:#b0e3c0; --accent-soft:#2b4334; --accent-strong:#2f7a5c; --on-accent:#10231a;
     --error:#ffb4ab; --shadow:0 12px 40px #0004;

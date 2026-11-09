@@ -8,7 +8,10 @@
 
 ## 怎么用
 
+首次克隆或在另一台电脑使用时，先完成下面的「安装与更新」。Git 不包含 Python 环境、npm 依赖、构建产物和 OCR 模型，每台电脑都要各自准备一次。
+
 1. 双击 `start-server.bat`，浏览器会自动打开 `http://127.0.0.1:4932/`。
+   Ubuntu 或终端启动使用 `npm start`，然后打开同一地址；在终端按 Ctrl+C 停止。
 2. 在「工作台」拖入一个文件，它会直接在**阅读器**里打开：
    - 上方功能区按文件类型给出能做的事（PDF：页面 / 转换 / 识别与 AI / 保护与水印；图片、Word、Excel、PPT 各有自己的一组）；
    - 左侧缩略图可以点选页（Ctrl / Shift 多选）、拖动调整顺序，按 Delete 删除；鼠标移到页面上也有旋转、删除按钮；
@@ -97,7 +100,45 @@
 
 ---
 
-## 一键启动与停止 (Windows)
+## 安装与更新（Windows / Ubuntu）
+
+前置条件：Python 3.10 或更新版本（建议 3.11）、Node.js 22.12 或更新的 LTS 版本（也支持 20.19+）。Windows 安装 Python 时勾选加入 PATH。Office 转 PDF 另需安装 LibreOffice，或在 Windows 上使用已安装的 Microsoft Office / WPS；其他 PDF 工具和 OCR 不要求安装 Office。
+
+Ubuntu 使用系统 Python 且没有 uv 时，先安装虚拟环境支持：
+
+```bash
+sudo apt install python3-venv python3-pip
+# 需要 Office 转 PDF 时安装：
+sudo apt install libreoffice
+```
+
+在项目根目录执行，两种系统使用相同命令：
+
+```bash
+npm run setup
+npm run ocr:prepare
+npm start
+```
+
+- `setup`：创建本项目的 `.venv`、安装 Python 依赖、按 `package-lock.json` 安装前端依赖并构建。优先使用本机已有的 uv，否则使用 Python 自带的 venv / pip。所有安装失败都会返回非零退出码，不会继续显示安装成功。
+- `ocr:prepare`：用测试图片实际识别，下载缺少的检测和识别模型并验证推理；首次需要联网，成功后可离线识别。使用同一个 `.venv`，删除或重建环境后可能需要重新下载。
+- `start`：在前台运行服务，默认只监听 `127.0.0.1:4932`，手动打开浏览器，Ctrl+C 停止。运行前会检查环境与前端构建产物。
+- AI 助手单独在设置页配置。普通 PDF、Office、OCR 功能不需要下载 Ollama 大模型或配置 AI Key。
+
+日后推送代码后，其他电脑拉取更新的步骤：先停止该电脑上正在运行的服务，再执行：
+
+```bash
+git pull
+npm run setup
+npm run ocr:prepare
+npm test
+```
+
+成功后重新启动。`setup` 可以重复执行，不会清除 `server/data/settings.json`；已有 OCR 模型通常直接复用。不要复制另一台电脑的 `.venv` 或 `node_modules`，尤其不要在 Windows 与 Linux 之间复制；Git 已忽略这些目录、本地设置与临时文件。
+
+Python 依赖声明在 `server/requirements.txt`，安装使用 `server/requirements.lock` 中按 Python 版本和操作系统区分的固定版本；前端使用 `package.json` / `package-lock.json`。新增依赖时一起提交对应声明和锁文件，不能只在自己的环境里安装。Python 锁文件可用 `uv pip compile server/requirements.txt --universal --python-version 3.10 --output-file server/requirements.lock` 更新；前端修改声明后用 `npm install --package-lock-only` 更新。仓库提供 Windows / Ubuntu 的 GitHub Actions 检查，执行安装、构建、OCR 初始化与完整功能测试。
+
+### 一键启动与停止 (Windows)
 
 - `start-server.bat`：在后台隐藏启动服务（端口 `4932`），确认就绪后打开网页；已经在运行时直接复用，不会重复启动。
 - `stop-server.bat`：只停止本项目记录的服务进程及其子进程，不影响其他程序。
@@ -111,6 +152,11 @@
 | 临时文件 | `server/storage/temp/`（成果文件 2 小时后清理；打开的文档在 `docs/` 下，24 小时未访问后清理） |
 | 本地设置 | `server/data/settings.json` |
 
+## 主题皮肤
+
+- 默认使用「PA 深蓝」：与 PA 一致的深海军蓝底色、蓝色渐变导航和青蓝强调色。
+- 在「设置 → 外观与数据 → 主题」选择 PA 深蓝、浅色、深色或跟随系统；侧栏主题按钮也可以循环切换。选择保存在当前浏览器，刷新后保留；已有手动选择不会被默认值覆盖。
+
 ## 界面语言
 
 - 侧栏底部的语言下拉框（English / 简体中文）可以随时切换，**只影响当前标签页**，切换时不刷新页面，打开中的文档、已选文件、识别结果和 AI 回答都会保留。
@@ -123,14 +169,16 @@
 ## 开发
 
 ```bash
-npm install
-npm run build
+npm run setup
+npm run ocr:prepare
 npm test
+npm start
 ```
 
 - `npm run build`：构建前端到 `client/dist`（服务直接托管这个目录）。**修改前端后要重新构建**，刷新页面即可生效。
 - `npm run dev`：Vite 开发服务器 `http://127.0.0.1:3000`，`/api` 会转发到 4932 端口，需要先启动后端。
 - `npm test`：运行 `test_suite.py` 里的 20 项接口测试（含扫描件识别、方向纠正、阅读器编辑）；AI 部分使用本机模拟接口，不需要真实模型。
+- GitHub Actions 在 Windows / Ubuntu 上运行同一套检查。Windows 另检查现有后台启动器的启动、健康检测与停止；提交前请保持检查通过。
 - 后端依赖见 `server/requirements.txt`；Office 转 PDF 的 COM 方式需要 `pywin32`（仅 Windows）。OCR 模型（PP-OCRv5）由 `rapidocr` 首次运行时下载，之后完全离线。
 
 ### 目录

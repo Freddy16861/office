@@ -339,8 +339,10 @@ def run_tests():
     caps = client.get("/api/system/capabilities").json()
     if caps["office_to_pdf"]:
         with open(docx_path, "rb") as f:
-            res = client.post("/api/convert/office-to-pdf", files={"file": ("order.docx", f)})
+            res = client.post("/api/convert/office-to-pdf", files={"file": ("采购 order.docx", f)})
         assert res.status_code == 200, res.text
+        with pymupdf.open(str(StorageManager.find_file(res.json()["filename"]))) as converted:
+            assert "Purchase Order" in "".join(page.get_text() for page in converted), "转换后的 PDF 应保留正文"
         print("   [OK] Office 转 PDF 成功，引擎:", res.json()["engine"])
     else:
         print("   [SKIP] 本机没有 LibreOffice / Office / WPS")
@@ -414,7 +416,6 @@ def run_tests():
         res = client.post("/api/convert/pdf-to-docx", files={"file": ("scan.pdf", f)})
     assert res.status_code == 200 and res.json()["method"] == "ocr", res.text
     from docx import Document as _Docx
-    from server.storage.manager import StorageManager
     docx_text = "\n".join(p.text for p in _Docx(str(StorageManager.find_file(res.json()["filename"]))).paragraphs)
     assert "办公地点" in docx_text and "0755" in docx_text, f"扫描件转 Word 应得到可编辑文字: {docx_text[:80]}"
     with open(scan_path, "rb") as f:

@@ -4,11 +4,12 @@
  */
 
 import { t } from '../i18n/index.js';
+import { officeUrl, officeOptions, officeResponse } from './hosting.js';
 
 export class ApiClient {
   static async request(url, options = {}) {
     try {
-      const response = await fetch(url, options);
+      const response = await fetch(officeUrl(url), officeOptions(options));
       if (!response.ok) {
         let errMessage = t('err.request', { status: response.status });
         try {
@@ -19,7 +20,7 @@ export class ApiClient {
         } catch (_) {}
         throw new Error(errMessage);
       }
-      return await response.json();
+      return officeResponse(await response.json());
     } catch (err) {
       console.error(`[API Error] ${url}:`, err);
       throw err;
@@ -43,7 +44,7 @@ export class ApiClient {
 
   static triggerDownload(url, filename) {
     const a = document.createElement('a');
-    a.href = url;
+    a.href = officeUrl(url);
     if (filename) a.download = filename;
     document.body.appendChild(a);
     a.click();
