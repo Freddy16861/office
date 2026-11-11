@@ -16,6 +16,7 @@ import {
 import { toolHref } from './home.js';
 import { renderWatermarkTool } from './watermark.js';
 import { renderPageEditTool } from './pageedit.js';
+import { renderFormFillTool } from './formfill.js';
 import { t } from '../i18n/index.js';
 
 export function fieldHtml(f) {
@@ -109,6 +110,7 @@ export function renderTool(view, id) {
   }
   if (tool.custom === 'watermark') return renderWatermarkTool(view, tool);
   if (tool.custom === 'pageedit') return renderPageEditTool(view, tool);
+  if (tool.custom === 'form') return renderFormFillTool(view, tool);
 
   const group = GROUPS.find((g) => g.id === tool.group);
   const isCompare = tool.custom === 'compare';

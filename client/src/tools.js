@@ -15,8 +15,10 @@ export const WATERMARK_DOCS = ['.pdf', ...WORD_DOCS];
 export const OOXML = ['.docx', '.xlsx', '.xlsm', '.pptx'];
 export const OFFICE_ALL = ['.docx', '.xlsx', '.xlsm', '.pptx', '.doc', '.xls', '.ppt'];
 export const TEXT_DOCS = ['.pdf', '.docx', '.xlsx', '.xlsm', '.pptx', '.txt', '.md', '.csv'];
+export const OFD = ['.ofd'];
+export const INVOICES = ['.pdf', '.ofd', ...IMAGES];
 
-export const GROUPS = ['from-pdf', 'to-pdf', 'pages', 'edit', 'mark', 'security', 'recognize'].map((id) => ({
+export const GROUPS = ['from-pdf', 'to-pdf', 'pages', 'edit', 'mark', 'security', 'recognize', 'daily'].map((id) => ({
   id,
   get name() { return t(`group.${id}.name`); },
   get desc() { return t(`group.${id}.desc`); },
@@ -77,6 +79,11 @@ const TOOL_DEFS = [
     id: 'images-to-pdf', group: 'to-pdf', icon: '⊞',
     accept: IMAGES, endpoint: '/api/pdf/from-images', output: '.pdf', mode: 'many', fileField: 'files', minFiles: 1,
     info: (r) => t('info.pages', { n: r.page_count }),
+  },
+  {
+    id: 'ofd-to-pdf', group: 'to-pdf', icon: 'O',
+    accept: OFD, endpoint: '/api/convert/ofd-to-pdf', output: '.pdf',
+    info: (r) => t(r.seals ? 'info.ofd-to-pdf.seals' : 'info.pages', { n: r.page_count, seals: r.seals }),
   },
 
   // ---------- 页面整理 ----------
@@ -190,6 +197,12 @@ const TOOL_DEFS = [
     info: (r) => t('info.page-numbers', { n: r.numbered_count }),
   },
 
+  {
+    id: 'form-fill', group: 'edit', icon: '☑',
+    accept: PDF, endpoint: '/api/pdf/form/fill', custom: 'form', replaceable: true,
+    info: (r) => t(r.flattened ? 'info.form-fill.flat' : 'info.form-fill', { n: r.filled_count }),
+  },
+
   // ---------- 水印与印章 ----------
   {
     id: 'add-watermark', group: 'mark', icon: '≋',
@@ -263,8 +276,45 @@ const TOOL_DEFS = [
     accept: TEXT_DOCS, endpoint: '/api/diff/compare', custom: 'compare',
   },
   {
+    id: 'table-to-excel', group: 'recognize', icon: '▦',
+    accept: ['.pdf', ...IMAGES], endpoint: '/api/ocr/table-to-xlsx', output: '.xlsx',
+    fields: [{ name: 'pages', type: 'text', hint: true, placeholder: true }],
+    info: (r) => t('info.table-to-excel', { n: r.table_count, sheets: r.sheet_count }),
+  },
+  {
     id: 'ai', group: 'recognize', icon: '✦',
     accept: [...TEXT_DOCS, ...IMAGES], route: 'ai',
+  },
+
+  // ---------- 票据与证件照 ----------
+  {
+    id: 'invoice-ledger', group: 'daily', icon: '¥',
+    accept: INVOICES, endpoint: '/api/invoice/ledger', output: '.xlsx', mode: 'many', fileField: 'files', minFiles: 1,
+    info: (r) => [
+      t('info.invoice-ledger', { n: r.count, total: r.total.toFixed(2) }),
+      r.duplicates ? t('info.invoice-ledger.dup', { n: r.duplicates }) : '',
+      r.failed ? t('info.invoice-ledger.failed', { n: r.failed }) : '',
+    ].filter(Boolean).join(t('wm.sep')),
+  },
+  {
+    id: 'invoice-print', group: 'daily', icon: '⎙',
+    accept: INVOICES, endpoint: '/api/invoice/print', output: '.pdf', mode: 'many', fileField: 'files', minFiles: 1,
+    fields: [
+      { name: 'per_page', type: 'segmented', default: '2', options: ['1', '2', '3', '4'] },
+      { name: 'cut_lines', type: 'segmented', default: 'yes', options: ['yes', 'no'] },
+      { name: 'pages', type: 'segmented', default: 'first', hint: true, options: ['first', 'all'], advanced: true },
+    ],
+    info: (r) => t('info.invoice-print', { n: r.invoice_count, pages: r.page_count }),
+  },
+  {
+    id: 'id-photo', group: 'daily', icon: '☺', note: true,
+    accept: IMAGES, endpoint: '/api/image/id-photo', output: '.jpg',
+    fields: [
+      { name: 'background', type: 'segmented', default: 'white', options: ['white', 'blue', 'red', 'gray'] },
+      { name: 'size', type: 'select', default: 'one_inch', options: ['one_inch', 'small_one_inch', 'two_inch', 'small_two_inch'] },
+      { name: 'layout', type: 'segmented', default: 'single', hint: true, options: ['single', 'sheet'] },
+    ],
+    info: (r) => t(r.count > 1 ? 'info.id-photo.sheet' : 'info.id-photo', { n: r.count, w: r.width, h: r.height }),
   },
 ];
 
@@ -309,11 +359,12 @@ export function toolsForFile(name) {
 }
 
 /** 能在阅读器里打开的文件 */
-export const VIEWABLE = ['.pdf', ...IMAGES, ...OFFICE, '.txt', '.md'];
+export const VIEWABLE = ['.pdf', '.ofd', ...IMAGES, ...OFFICE, '.txt', '.md'];
 
 export function kindLabel(name) {
   const ext = extOf(name);
   if (ext === '.pdf') return 'PDF';
+  if (ext === '.ofd') return 'OFD';
   if (['.doc', '.docx', '.rtf', '.odt', '.wps'].includes(ext)) return 'Word';
   if (['.xls', '.xlsx', '.xlsm', '.csv', '.ods', '.et'].includes(ext)) return 'Excel';
   if (['.ppt', '.pptx', '.odp', '.dps'].includes(ext)) return 'PPT';

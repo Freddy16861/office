@@ -3,7 +3,7 @@
  * 工作台：打开文件进入阅读器（多个文件可合并 / 比对）、最近打开；全部工具：分组网格 + 搜索
  */
 
-import { GROUPS, TOOLS, TOOL_MAP, IMAGES, kindLabel, extOf } from '../tools.js';
+import { GROUPS, TOOLS, TOOL_MAP, IMAGES, INVOICES, kindLabel, extOf } from '../tools.js';
 import { state, handOff, takePending, history, recentDocs } from '../state.js';
 import { $, $$, html, toast, bindDropzone, renderFileList } from '../ui.js';
 import { ApiClient } from '../utils/api-client.js';
@@ -135,6 +135,9 @@ export function renderHome(view) {
     const options = [];
     if (allPdf) options.push(['merge', '⧉']);
     if (allImg) options.push(['images-to-pdf', '⊞']);
+    if (exts.every((e) => INVOICES.includes(e))) {
+      options.push(['invoice-ledger', '¥'], ['invoice-print', '⎙']);
+    }
     if (files.length === 2) options.push(['compare', '⇄']);
     options.push(['open-all', '↗']);
     multi.innerHTML = html`

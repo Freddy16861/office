@@ -38,10 +38,24 @@ def _run(doc_id: str, fn):
 def open_document(file: UploadFile = File(...)):
     """打开一个文档（PDF / Office / 图片 / 文本），返回文档信息"""
     path = StorageManager.save_upload_file(file, "doc_upload")
+    name = file.filename or "文档"
+    converted = None
     try:
-        s = DocSession.create(Path(path), file.filename or "文档")
+        if Path(name).suffix.lower() == ".ofd":
+            # OFD 先转成 PDF，之后按 PDF 编辑、下载
+            from server.services.ofd_service import OFDService, OFDError
+            converted = Path(path).with_suffix(".pdf")
+            try:
+                OFDService.to_pdf(path, str(converted))
+            except OFDError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            s = DocSession.create(converted, Path(name).stem + ".pdf")
+        else:
+            s = DocSession.create(Path(path), name)
     finally:
         Path(path).unlink(missing_ok=True)
+        if converted:
+            converted.unlink(missing_ok=True)
     return s.info()
 
 

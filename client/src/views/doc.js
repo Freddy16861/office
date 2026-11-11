@@ -54,6 +54,7 @@ function ribbonFor(info) {
       { ...tool('annotate'), icon: '✐', label: t('doc.btn.annotate') },
       { ...tool('header-footer'), icon: '☰', label: t('doc.btn.headerFooter') },
       { ...tool('page-numbers'), icon: '#', label: t('doc.btn.pageNumbers') },
+      { ...tool('form-fill'), icon: '☑', label: t('doc.btn.formFill') },
       { sep: true },
       { ...tool('crop'), icon: '⌗', label: t('doc.btn.crop') },
       { ...tool('resize'), icon: '⤢', label: t('doc.btn.resize') },
@@ -62,10 +63,14 @@ function ribbonFor(info) {
     tabs.push({ id: 'convert', name: t('doc.tab.convert'), items: [
       { ...tool('pdf-to-word'), icon: 'W', label: t('doc.btn.toWord') },
       { ...tool('pdf-to-excel'), icon: 'X', label: t('doc.btn.toExcel') },
+      { ...tool('table-to-excel'), icon: '▦', label: t('doc.btn.tableToExcel') },
       { ...tool('pdf-to-ppt'), icon: 'P', label: t('doc.btn.toPpt') },
       { ...tool('pdf-to-images'), icon: '▣', label: t('doc.btn.toImages') },
       { ...tool('pdf-to-long-image'), icon: '▯', label: t('doc.btn.toLongImage') },
       { ...tool('pdf-to-text'), icon: 'T', label: t('doc.btn.exportText') },
+      { sep: true },
+      { ...tool('invoice-ledger'), icon: '¥', label: t('doc.btn.invoiceLedger') },
+      { ...tool('invoice-print'), icon: '⎙', label: t('doc.btn.invoicePrint') },
     ] });
     tabs.push({ id: 'recognize', name: t('doc.tab.recognize'), items: [
       { act: 'ocr', icon: '◉', label: t('doc.btn.ocr') },
@@ -85,6 +90,8 @@ function ribbonFor(info) {
       { act: 'rotate-right', icon: '↻', label: t('doc.btn.rotateRight') },
       { ...tool('remove-stamp'), icon: '◎', label: t('doc.btn.removeStamp') },
       { ...tool('images-to-pdf'), icon: '⊞', label: t('doc.btn.toPdf') },
+      { ...tool('id-photo'), icon: '☺', label: t('doc.btn.idPhoto') },
+      { ...tool('table-to-excel'), icon: '▦', label: t('doc.btn.tableToExcel') },
     ] });
     tabs.push({ id: 'recognize', name: t('doc.tab.recognize'), items: [
       { act: 'text', icon: '◉', label: t('doc.btn.ocr') },
@@ -718,6 +725,7 @@ export function renderDoc(view, id) {
     if (tool.id === 'ai') return showPanel({ type: 'ai' });
     if (tool.custom === 'watermark') return openWatermark(tool);
     if (tool.custom === 'pageedit') return openWatermark(tool, openPageEditDialog);
+    if (tool.custom === 'form') return handOffTo(tool.id);
     showPanel({ type: 'tool', tool });
   }
 

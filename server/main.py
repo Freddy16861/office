@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from server.config import DIST_DIR, FRONTEND_DIR
 from server.storage.manager import StorageManager
-from server.api import pdf_router, convert_router, ocr_router, diff_router, ai_router, system_router, doc_router
+from server.api import pdf_router, convert_router, ocr_router, diff_router, ai_router, system_router, doc_router, daily_router
 
 
 @asynccontextmanager
@@ -43,7 +43,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 挂载业务路由
+# 挂载业务路由（新增工具的路由放最前，避免被通配路径抢先匹配）
+app.include_router(daily_router)
 app.include_router(pdf_router)
 app.include_router(convert_router)
 app.include_router(ocr_router)
@@ -79,7 +80,12 @@ def health():
             "offline_ocr": True,
             "document_viewer": True,
             "searchable_pdf": True,
-            "storage_cleaner": True
+            "storage_cleaner": True,
+            "ofd_to_pdf": True,
+            "invoice_tools": True,
+            "pdf_form_fill": True,
+            "table_ocr": True,
+            "id_photo": True
         }
     }
 

@@ -333,6 +333,212 @@ def check_stamp_annot_header(temp_dir):
     assert client.post("/api/pdf/edit/annotate", json={"token": tok}).status_code == 400
 
 
+OFD_NS = 'xmlns:ofd="http://www.ofdspec.org/2016"'
+
+
+def make_ofd(path, number="24112000000012345678", total="106.00", seal=True, attach=False):
+    """造一张最小的 OFD 电子发票：模板边框、文字、填充路径（含弧线）、图片、电子签章（PNG 印章）"""
+    import zipfile
+    img = np.full((40, 40, 3), 255, np.uint8)
+    cv2.rectangle(img, (5, 5), (35, 35), (0, 0, 255), 3)
+    png = cv2.imencode(".png", img)[1].tobytes()
+
+    def text(i, y, s, size="3.5"):
+        return (f'<ofd:TextObject ID="{i}" Boundary="20 {y} 180 10" Font="2" Size="{size}">'
+                f'<ofd:FillColor Value="0 0 0"/><ofd:TextCode X="0" Y="{size}">{s}</ofd:TextCode></ofd:TextObject>')
+
+    body = "".join([
+        text(5, 10, "电子发票（普通发票）", "5"),
+        text(6, 25, f"发票号码：{number}"),
+        text(7, 35, "开票日期：2024年11月05日"),
+        text(8, 45, "购买方名称：北京测试科技有限公司 统一社会信用代码/纳税人识别号：91110000MA01234567"),
+        text(12, 55, "销售方名称：上海示例餐饮有限公司 统一社会信用代码/纳税人识别号：91310000MA07654321"),
+        text(17, 63, "*餐饮服务*餐费"),
+        text(13, 70, "合计 ¥100.00 ¥6.00"),
+        text(14, 80, f"价税合计（大写）壹佰零陆圆整 （小写）¥{total}"),
+    ])
+    files = {
+        "OFD.xml": f'<ofd:OFD {OFD_NS} Version="1.0"><ofd:DocBody><ofd:DocInfo><ofd:DocID>x</ofd:DocID></ofd:DocInfo>'
+                   '<ofd:DocRoot>Doc_0/Document.xml</ofd:DocRoot>'
+                   + ('<ofd:Signatures>Doc_0/Signs/Signatures.xml</ofd:Signatures>' if seal else '') + '</ofd:DocBody></ofd:OFD>',
+        "Doc_0/Document.xml": f'<ofd:Document {OFD_NS}><ofd:CommonData><ofd:PageArea><ofd:PhysicalBox>0 0 210 140</ofd:PhysicalBox>'
+                              '</ofd:PageArea><ofd:PublicRes>PublicRes.xml</ofd:PublicRes><ofd:DocumentRes>DocumentRes.xml</ofd:DocumentRes>'
+                              '<ofd:TemplatePage ID="9" BaseLoc="Tpls/Tpl_0/Content.xml"/></ofd:CommonData>'
+                              '<ofd:Pages><ofd:Page ID="1" BaseLoc="Pages/Page_0/Content.xml"/></ofd:Pages></ofd:Document>',
+        "Doc_0/PublicRes.xml": f'<ofd:Res {OFD_NS} BaseLoc="Res"><ofd:Fonts><ofd:Font ID="2" FontName="宋体" FamilyName="宋体"/></ofd:Fonts></ofd:Res>',
+        "Doc_0/DocumentRes.xml": f'<ofd:Res {OFD_NS} BaseLoc="Res"><ofd:MultiMedias><ofd:MultiMedia ID="3" Type="Image">'
+                                 '<ofd:MediaFile>img.png</ofd:MediaFile></ofd:MultiMedia></ofd:MultiMedias></ofd:Res>',
+        "Doc_0/Res/img.png": png,
+        "Doc_0/Tpls/Tpl_0/Content.xml": f'<ofd:Page {OFD_NS}><ofd:Content><ofd:Layer ID="10"><ofd:PathObject ID="11" Boundary="5 5 200 130" LineWidth="0.5">'
+                                        '<ofd:StrokeColor Value="128 0 0"/><ofd:AbbreviatedData>M 0 0 L 200 0 L 200 130 L 0 130 C</ofd:AbbreviatedData>'
+                                        '</ofd:PathObject></ofd:Layer></ofd:Content></ofd:Page>',
+        "Doc_0/Pages/Page_0/Content.xml": f'<ofd:Page {OFD_NS}><ofd:Template TemplateID="9" ZOrder="Background"/><ofd:Content><ofd:Layer ID="4">'
+                                          + body +
+                                          '<ofd:ImageObject ID="15" Boundary="170 100 20 20" CTM="20 0 0 20 0 0" ResourceID="3"/>'
+                                          '<ofd:PathObject ID="16" Boundary="20 100 40 20" Fill="true" Stroke="false"><ofd:FillColor Value="0 0 255"/>'
+                                          '<ofd:AbbreviatedData>M 0 0 L 40 0 B 40 10 30 20 20 20 A 10 10 0 0 1 0 10 C</ofd:AbbreviatedData></ofd:PathObject>'
+                                          '</ofd:Layer></ofd:Content></ofd:Page>',
+    }
+    if seal:
+        files["Doc_0/Signs/Signatures.xml"] = f'<ofd:Signatures {OFD_NS}><ofd:Signature ID="1" BaseLoc="/Doc_0/Signs/Sign_0/Signature.xml"/></ofd:Signatures>'
+        files["Doc_0/Signs/Sign_0/Signature.xml"] = (f'<ofd:Signature {OFD_NS}><ofd:SignedInfo><ofd:StampAnnot ID="1" PageRef="1" Boundary="120 90 40 30"/>'
+                                                     '</ofd:SignedInfo><ofd:SignedValue>SignedValue.dat</ofd:SignedValue></ofd:Signature>')
+        files["Doc_0/Signs/Sign_0/SignedValue.dat"] = b"\x30\x82junk" + png + b"\x04\x00tail"
+    if attach:
+        files["Doc_0/Attachs/original_invoice.xml"] = ("<EInvoice><InvoiceNumber>99990000000000000001</InvoiceNumber>"
+                                                       "<IssueDate>2024-12-01</IssueDate><TaxInclusiveTotalAmount>212.00</TaxInclusiveTotalAmount></EInvoice>")
+    with zipfile.ZipFile(path, "w") as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+
+
+def check_new_tools(temp_dir):
+    """OFD 转 PDF 与打开、发票台账与拼版、表单填写、表格转 Excel、证件照"""
+    import io
+    import json
+    import openpyxl
+
+    def out_path(res):
+        return str(StorageManager.find_file(res["filename"]))
+
+    # ---- OFD → PDF：文字可搜索、模板边框与路径、图片 + 印章
+    ofd = os.path.join(temp_dir, "invoice_a.ofd")
+    make_ofd(ofd)
+    with open(ofd, "rb") as f:
+        res = client.post("/api/convert/ofd-to-pdf", files={"file": ("发票.ofd", f)})
+    assert res.status_code == 200, res.text
+    assert res.json()["page_count"] == 1 and res.json()["seals"] == 1
+    with pymupdf.open(out_path(res.json())) as o:
+        p = o[0]
+        assert abs(p.rect.width - 210 * 72 / 25.4) < 1
+        assert "发票号码：24112000000012345678" in p.get_text().replace(" ", "")
+        assert len(p.get_images()) == 2 and len(p.get_drawings()) >= 2
+    assert client.post("/api/convert/ofd-to-pdf", files={"file": ("坏.ofd", b"not a zip")}).status_code == 400
+    # 阅读器直接打开 OFD：变成同名 PDF
+    with open(ofd, "rb") as f:
+        info = client.post("/api/doc/open", files={"file": ("发票.ofd", f)}).json()
+    assert info["kind"] == "pdf" and info["name"] == "发票.pdf" and info["page_count"] == 1
+
+    # ---- 发票台账：OFD、带附件 XML 的 OFD、重复票、文字 PDF、坏文件
+    ofd_b = os.path.join(temp_dir, "invoice_b.ofd")
+    make_ofd(ofd_b, number="24112000000099999999", total="53.00", seal=False, attach=True)
+    pdf_dup = out_path(res.json())  # 同一张票转出的 PDF，用来测重复
+    uploads = [("files", ("a.ofd", open(ofd, "rb").read())), ("files", ("b.ofd", open(ofd_b, "rb").read())),
+               ("files", ("a.pdf", open(pdf_dup, "rb").read())), ("files", ("坏.pdf", b"%PDF-broken"))]
+    res = client.post("/api/invoice/ledger", files=uploads)
+    assert res.status_code == 200, res.text
+    r = res.json()
+    assert r["count"] == 4 and r["duplicates"] == 1 and r["failed"] == 1, r
+    assert abs(r["total"] - (106.0 + 212.0)) < 0.01, r  # 附件 XML 的金额优先；重复和失败不计
+    ws = openpyxl.load_workbook(out_path(r)).active
+    rows = [[c.value for c in row] for row in ws.iter_rows(min_row=2, max_row=5)]
+    first = rows[0]
+    assert first[4] == "24112000000012345678" and first[5] == "2024-11-05"
+    assert first[6] == "北京测试科技有限公司" and first[8] == "上海示例餐饮有限公司"
+    assert first[7] == "91110000MA01234567" and first[10] == "*餐饮服务*餐费"
+    assert (first[11], first[12], first[13]) == (100.0, 6.0, 106.0)
+    assert rows[1][4] == "99990000000000000001" and rows[1][5] == "2024-12-01"
+    assert "重复" in rows[2][14] and rows[3][14]
+    assert client.post("/api/invoice/ledger", files=[("files", ("x.docx", b"1"))]).status_code == 400
+
+    # ---- 发票拼版：3 张、每页 2 张 → 2 页 A4
+    res = client.post("/api/invoice/print", files=uploads[:3], data={"per_page": "2"})
+    assert res.status_code == 200, res.text
+    assert res.json()["invoice_count"] == 3 and res.json()["page_count"] == 2
+    with pymupdf.open(out_path(res.json())) as o:
+        assert abs(o[0].rect.height - 297 * 72 / 25.4) < 1
+        assert o[0].get_text().count("发票号码") == 2
+
+    # ---- 表单：列出、填写保留可编辑、锁定（中文值画进页面）
+    form_pdf = os.path.join(temp_dir, "form.pdf")
+    d = pymupdf.open()
+    pg = d.new_page()
+    specs = [(pymupdf.PDF_WIDGET_TYPE_TEXT, "name", (50, 50, 250, 70)),
+             (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "agree", (50, 80, 64, 94)),
+             (pymupdf.PDF_WIDGET_TYPE_COMBOBOX, "city", (50, 100, 250, 120))]
+    for kind, name, rect in specs:
+        w = pymupdf.Widget()
+        w.field_type, w.field_name, w.rect = kind, name, pymupdf.Rect(rect)
+        if name == "name":
+            w.field_label = "姓名"
+        if name == "city":
+            w.choice_values = ["北京", "上海"]
+        pg.add_widget(w)
+    d.save(form_pdf)
+    d.close()
+    with open(form_pdf, "rb") as f:
+        fields = client.post("/api/pdf/form/fields", files={"file": ("表.pdf", f)}).json()["fields"]
+    assert [(x["name"], x["kind"]) for x in fields] == [("name", "text"), ("agree", "checkbox"), ("city", "select")]
+    assert fields[0]["label"] == "姓名" and fields[2]["options"] == ["北京", "上海"]
+    values = json.dumps({"name": "张三丰", "agree": "true", "city": "上海"})
+    with open(form_pdf, "rb") as f:
+        res = client.post("/api/pdf/form/fill", files={"file": ("表.pdf", f)}, data={"values": values, "flatten": "no"})
+    assert res.status_code == 200, res.text
+    with pymupdf.open(out_path(res.json())) as o:
+        got = {w.field_name: w.field_value for w in o[0].widgets()}
+        assert got["name"] == "张三丰" and got["city"] == "上海" and got["agree"] not in ("Off", "", None)
+    with open(form_pdf, "rb") as f:
+        res = client.post("/api/pdf/form/fill", files={"file": ("表.pdf", f)}, data={"values": values, "flatten": "yes"})
+    assert res.json()["flattened"] and res.json()["filled_count"] == 3
+    with pymupdf.open(out_path(res.json())) as o:
+        assert not list(o[0].widgets())
+        text = o[0].get_text()
+        assert "张三丰" in text and "上海" in text
+    with open(os.path.join(temp_dir, "stamp_src.pdf"), "rb") as f:  # 没有表单域
+        assert client.post("/api/pdf/form/fill", files={"file": ("a.pdf", f)}, data={"values": "{}"}).status_code == 400
+
+    # ---- 表格转 Excel：有框线、表头合并；文字层 PDF 和扫描图片两条路
+    tbl = os.path.join(temp_dir, "table.pdf")
+    d = pymupdf.open()
+    pg = d.new_page()
+    xs, ys = [60, 180, 300, 420], [100, 130, 160, 190, 220]
+    for y in ys:
+        pg.draw_line((xs[0], y), (xs[-1], y), width=1)
+    for i, x in enumerate(xs):
+        pg.draw_line((x, ys[1] if i in (1, 2) else ys[0]), (x, ys[-1]), width=1)
+    pg.insert_text((180, 120), "2024年销售汇总表", fontname="china-s", fontsize=12)
+    for r, row in enumerate([["产品", "数量", "金额"], ["苹果", "120", "3600.50"], ["香蕉", "80", "0012"]]):
+        for c, v in enumerate(row):
+            pg.insert_text((xs[c] + 8, ys[r + 1] + 20), v, fontname="china-s", fontsize=11)
+    d.save(tbl)
+    png = pg.get_pixmap(dpi=200).tobytes("png")
+    d.close()
+    expect = [["2024年销售汇总表", None, None], ["产品", "数量", "金额"], ["苹果", 120, 3600.5], ["香蕉", 80, "0012"]]
+    for name, data in (("表.pdf", open(tbl, "rb").read()), ("表.png", png)):
+        res = client.post("/api/ocr/table-to-xlsx", files={"file": (name, data)})
+        assert res.status_code == 200, res.text
+        ws = openpyxl.load_workbook(out_path(res.json())).active
+        rows = [[(c.value.replace(" ", "") if isinstance(c.value, str) else c.value) for c in row] for row in ws.iter_rows()]
+        assert rows == expect, (name, rows)
+        assert [str(m) for m in ws.merged_cells.ranges] == ["A1:C1"]
+
+    # ---- 证件照：找不到人脸给出提示；指定人脸位置时换底、裁剪、排版尺寸正确
+    from server.services.id_photo_service import IdPhotoService
+    canvas = np.full((900, 700, 3), (40, 200, 40), np.uint8)  # 绿幕
+    cv2.ellipse(canvas, (350, 380), (110, 140), 0, 0, 360, (150, 180, 220), -1)  # 头
+    cv2.rectangle(canvas, (200, 560), (500, 900), (60, 60, 160), -1)  # 身体
+    photo = os.path.join(temp_dir, "person.png")
+    cv2.imwrite(photo, canvas)
+    with open(photo, "rb") as f:
+        assert client.post("/api/image/id-photo", files={"file": ("p.png", f)}).status_code == 400
+    one = os.path.join(temp_dir, "id_one.jpg")
+    res = IdPhotoService.make(photo, one, size="one_inch", background="blue", face=(260, 270, 180, 200))
+    assert (res["width"], res["height"]) == (295, 413), res
+    out = cv2.imread(one)
+    corner = out[10, 10].astype(int)
+    assert abs(corner[0] - 219) < 25 and abs(corner[2] - 67) < 25, corner  # 角落是蓝底
+    center = out[int(out.shape[0] * 0.45), out.shape[1] // 2].astype(int)
+    assert abs(center[2] - 220) < 40, center  # 脸还在
+    body = out[out.shape[0] - 8, out.shape[1] // 2].astype(int)
+    assert abs(body[2] - 160) < 40 and body[1] < 110, body  # 和头分开的身体也保留，没被换成底色
+    sheet = os.path.join(temp_dir, "id_sheet.jpg")
+    res = IdPhotoService.make(photo, sheet, size="one_inch", background="white", layout="sheet", face=(260, 270, 180, 200))
+    assert (res["width"], res["height"]) == (1800, 1200) and res["count"] == 10, res
+    with open(one, "rb") as f:
+        head = f.read(20)
+    assert head[13] == 1 and int.from_bytes(head[14:16], "big") == 300  # JFIF 里写了 300 dpi
+
+
 def run_tests():
     print(">>> 1. 测试健康检查 API...")
     res = client.get("/api/health")
@@ -672,8 +878,12 @@ def run_tests():
     check_stamp_annot_header(temp_dir)
     print("   [OK] 盖章、骑缝章、批注添加与删除、页眉页脚均正常")
 
+    print(">>> 23. 测试 OFD 转 PDF、发票台账与拼版、表单填写、表格转 Excel、证件照...")
+    check_new_tools(temp_dir)
+    print("   [OK] OFD 转换与打开、发票台账（含重复与附件 XML）、发票拼版、表单填写与锁定、表格转 Excel、证件照均正常")
+
     print("\n==========================================")
-    print(" 全部 22 项功能自动化测试通过！")
+    print(" 全部 23 项功能自动化测试通过！")
     print("==========================================")
 
 if __name__ == "__main__":
