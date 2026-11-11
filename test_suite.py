@@ -164,6 +164,103 @@ def check_doc_watermark(temp_dir):
     assert res.status_code == 400 and "密码" in res.json()["detail"], res.text
 
 
+def check_pdf_edit(temp_dir):
+    """调整页面大小、页码、裁剪、涂黑、签名 / 编辑（含旋转页）"""
+    import base64
+    from server.services import pdf_edit_service as pdf_edit
+    src = os.path.join(temp_dir, "edit_src.pdf")
+    d = pymupdf.open()
+    for n in range(3):
+        p = d.new_page(width=420, height=595)
+        p.insert_text((40, 80), f"P{n + 1} 身份证 110101199003077777", fontname="china-s", fontsize=10)
+        p.insert_text((40, 100), "电话 13812345678 邮箱 a@b.com", fontname="china-s", fontsize=10)
+    d[1].set_rotation(90)
+    d.save(src)
+    d.close()
+
+    def up(url, **data):
+        with open(src, "rb") as f:
+            res = client.post(url, files={"file": ("合同.pdf", f, "application/pdf")}, data=data)
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    def out(res):
+        return pymupdf.open(str(StorageManager.find_file(res["filename"])))
+
+    # 调整页面大小：跟随原方向，旋转页变横向 A4，文字保留
+    with out(up("/api/pdf/resize", size="A4")) as o:
+        assert [(round(p.rect.width), round(p.rect.height)) for p in o] == [(595, 842), (842, 595), (595, 842)]
+        assert "P2" in o[1].get_text()
+    with open(src, "rb") as f:
+        assert client.post("/api/pdf/resize", files={"file": ("a.pdf", f)}, data={"size": "custom"}).status_code == 400
+
+    # 页码：「2-」跳过封面，编号从 1 开始
+    with out(up("/api/pdf/page-numbers", format="cn_total", pages="2-")) as o:
+        assert "第 1 页 共 2 页" in o[1].get_text() and "第 2 页 共 2 页" in o[2].get_text()
+        assert "共" not in o[0].get_text()
+
+    sess = up("/api/pdf/edit/open")
+    tok = sess["token"]
+    assert sess["page_count"] == 3 and sess["pages"][1]["w"] > sess["pages"][1]["h"]
+    assert client.get(f"/api/pdf/edit/{tok}/page/1").headers["content-type"] == "image/jpeg"
+
+    # 涂黑：查找身份证、手机号、邮箱，真正删除文字
+    found = client.post("/api/pdf/edit/find", json={"token": tok, "patterns": ["id_card", "phone", "email"]}).json()["matches"]
+    assert len(found) == 9, found
+    res = client.post("/api/pdf/edit/redact", json={"token": tok, "boxes": found})
+    assert res.status_code == 200, res.text
+    with out(res.json()) as o:
+        text = "".join(p.get_text() for p in o)
+        assert "110101199003077777" not in text and "13812345678" not in text and "a@b.com" not in text
+        assert "P1" in text and "身份证" in text
+    assert client.post("/api/pdf/edit/find", json={"token": tok}).status_code == 400
+
+    # 裁剪：框选所有页、自动去白边；已有裁剪框的页按原点换算
+    res = client.post("/api/pdf/edit/crop", json={"token": tok, "boxes": [{"page": 0, "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5}], "all_pages": True}).json()
+    with out(res) as o:
+        assert res["cropped_count"] == 3 and round(o[0].rect.width) == 210
+    res = client.post("/api/pdf/edit/crop", json={"token": tok, "auto": True, "padding_mm": 2}).json()
+    with out(res) as o:
+        assert o[0].rect.width < 420 and o[0].rect.height < 200
+    crop_src = os.path.join(temp_dir, "edit_crop.pdf")
+    with pymupdf.open() as d:
+        p = d.new_page(width=500, height=700)
+        p.set_cropbox(pymupdf.Rect(40, 40, 460, 640))
+        d.save(crop_src)
+    pdf_edit.crop_pages(crop_src, crop_src + ".out.pdf", boxes=[{"page": 0, "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5}])
+    with pymupdf.open(crop_src + ".out.pdf") as o:
+        assert [round(v) for v in o[0].cropbox] == [82, 100, 292, 400], o[0].cropbox
+
+    # 签名 / 编辑：文字在旋转页上保持正向，图片放到每一页，字体只嵌入用到的字
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 20), False)
+    pix.clear_with(90)
+    img = "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode()
+    items = [
+        {"type": "text", "page": 1, "x": 0.05, "y": 0.05, "w": 0.5, "h": 0.05, "text": "已审核 Approved", "size": 14, "color": "#cc0000"},
+        {"type": "image", "page": -1, "x": 0.6, "y": 0.8, "w": 0.3, "h": 0.1, "data": img},
+        {"type": "highlight", "page": 0, "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.05},
+        {"type": "whiteout", "page": 0, "x": 0.1, "y": 0.5, "w": 0.2, "h": 0.1},
+        {"type": "rect", "page": 0, "x": 0.1, "y": 0.6, "w": 0.2, "h": 0.1},
+        {"type": "line", "page": 0, "x": 0.1, "y": 0.8, "w": 0.3, "h": 0},
+    ]
+    res = client.post("/api/pdf/edit/apply", json={"token": tok, "items": items, "label": "sign"})
+    assert res.status_code == 200, res.text
+    assert "签名" in res.json()["filename"] and res.json()["item_count"] == 8
+    path = StorageManager.find_file(res.json()["filename"])
+    assert os.path.getsize(path) < 200_000  # 嵌入的中文字体已精简
+    with pymupdf.open(str(path)) as o:
+        page = o[1]
+        assert "已审核 Approved" in page.get_text()
+        # 横向显示的页：文字应出现在看到的页面左上方
+        word = [w for w in page.get_text("words") if "Approved" in w[4]][0]
+        vis = (pymupdf.Rect(word[:4]) * page.rotation_matrix).normalize()
+        assert vis.x0 < page.rect.width * 0.5 and vis.y0 < page.rect.height * 0.2, vis
+        assert all(len(p.get_images()) == 1 for p in o)
+    for bad in ({"token": "0" * 32, "items": items}, {"token": tok, "items": []},
+                {"token": tok, "items": [{"type": "bomb", "page": 0, "x": 0, "y": 0, "w": 0.1, "h": 0.1}]}):
+        assert client.post("/api/pdf/edit/apply", json=bad).status_code == 400
+
+
 def run_tests():
     print(">>> 1. 测试健康检查 API...")
     res = client.get("/api/health")
@@ -495,8 +592,12 @@ def run_tests():
     assert client.get("/api/doc/notexist0000/page/0").status_code == 404
     print("   [OK] 页面编辑、撤销重做、提取另存、替换结果、扫描件识别、图片旋转、密码文档均正常")
 
+    print(">>> 21. 测试页面大小、页码、裁剪、涂黑、签名与编辑 PDF...")
+    check_pdf_edit(temp_dir)
+    print("   [OK] 调整页面大小、加页码、裁剪、涂黑脱敏、签名、编辑 PDF 均正常")
+
     print("\n==========================================")
-    print(" 全部 20 项功能自动化测试通过！")
+    print(" 全部 21 项功能自动化测试通过！")
     print("==========================================")
 
 if __name__ == "__main__":

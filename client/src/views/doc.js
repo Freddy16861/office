@@ -14,6 +14,7 @@ import { docFile, openOutput } from '../docs.js';
 import { fieldHtml, collectFields } from './tool.js';
 import { toolHref } from './home.js';
 import { openWatermarkDialog } from './watermark.js';
+import { openPageEditDialog } from './pageedit.js';
 import { t, tOr, text, onLanguageChange, applyTranslations } from '../i18n/index.js';
 import { TARGET_LANGS, replyLang } from './ai.js';
 
@@ -45,6 +46,15 @@ function ribbonFor(info) {
       { sep: true },
       { ...tool('split'), icon: '✂', label: t('doc.btn.split') },
       { ...tool('compress'), icon: '⇲', label: t('doc.btn.compress') },
+    ] });
+    tabs.push({ id: 'edit', name: t('doc.tab.edit'), items: [
+      { ...tool('edit-pdf'), icon: '✎', label: t('doc.btn.editPdf') },
+      { ...tool('sign'), icon: '✍', label: t('doc.btn.sign') },
+      { ...tool('page-numbers'), icon: '#', label: t('doc.btn.pageNumbers') },
+      { sep: true },
+      { ...tool('crop'), icon: '⌗', label: t('doc.btn.crop') },
+      { ...tool('resize'), icon: '⤢', label: t('doc.btn.resize') },
+      { ...tool('redact'), icon: '▬', label: t('doc.btn.redact') },
     ] });
     tabs.push({ id: 'convert', name: t('doc.tab.convert'), items: [
       { ...tool('pdf-to-word'), icon: 'W', label: t('doc.btn.toWord') },
@@ -704,13 +714,14 @@ export function renderDoc(view, id) {
   function openTool(tool) {
     if (tool.id === 'ai') return showPanel({ type: 'ai' });
     if (tool.custom === 'watermark') return openWatermark(tool);
+    if (tool.custom === 'pageedit') return openWatermark(tool, openPageEditDialog);
     showPanel({ type: 'tool', tool });
   }
 
-  async function openWatermark(tool) {
+  async function openWatermark(tool, open = openWatermarkDialog) {
     try {
       const file = await docFile(info);
-      openWatermarkDialog({
+      open({
         file, tool,
         onResult: (res) => {
           addResult({ title: res.filename, info: () => tool.info(res), filename: res.filename, tool });

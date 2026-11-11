@@ -20,11 +20,13 @@ router = APIRouter(prefix="/api/pdf", tags=["PDF Tools"])
 
 
 def parse_page_indices_str(indices_str: str) -> List[int]:
-    """解析诸如 '1, 3, 5-8' 的页码字符串"""
+    """解析诸如 '1, 3, 5-8' 的页码字符串；'2-' 表示第 2 页到最后（超出文件页数的由各工具自己忽略）"""
     pages: Set[int] = set()
-    parts = [p.strip() for p in indices_str.split(",") if p.strip()]
+    parts = [p.strip() for p in indices_str.replace("，", ",").split(",") if p.strip()]
     for p in parts:
-        if "-" in p:
+        if p.endswith("-") and p[:-1].strip().isdigit():
+            pages.update(range(int(p[:-1]), 10001))
+        elif "-" in p:
             sub = p.split("-")
             if len(sub) == 2 and sub[0].isdigit() and sub[1].isdigit():
                 start, end = int(sub[0]), int(sub[1])
@@ -418,3 +420,170 @@ def pdf_thumbnails(file: UploadFile = File(...), max_pages: int = Form(80), widt
     total = len(doc)
     doc.close()
     return {"page_count": total, "pages": pages, "truncated": total > max_pages}
+
+
+# ---------------------------------------------------------------- 页面大小、页码、裁剪、涂黑、签名、编辑
+
+from typing import Any, Dict  # noqa: E402
+
+from server.services import pdf_edit_service as pdf_edit  # noqa: E402
+
+
+def _edit_call(action):
+    try:
+        return action()
+    except pdf_edit.EditError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+def _done(out_name: str, **extra):
+    return {"status": "success", "filename": out_name, "download_url": f"/api/download/{out_name}", **extra}
+
+
+@router.post("/resize")
+def resize_pages(
+    file: UploadFile = File(...),
+    size: str = Form("A4"),
+    orientation: str = Form("auto"),
+    fit: str = Form("fit"),
+    width_mm: float = Form(0),
+    height_mm: float = Form(0),
+    margin_mm: float = Form(0),
+    pages: Optional[str] = Form(None),
+):
+    """把页面统一成指定纸张大小"""
+    input_path = StorageManager.save_upload_file(file, "resize_input")
+    out_name = StorageManager.output_name(file.filename, "调整大小", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    page_list = parse_page_indices_str(pages) if pages else None
+    res = _edit_call(lambda: pdf_edit.resize_pages(
+        input_path, out_path, size=size, orientation=orientation, fit=fit,
+        width_mm=width_mm, height_mm=height_mm, pages=page_list, margin_mm=margin_mm))
+    return _done(out_name, resized_count=res["resized_count"], size=res["size"])
+
+
+@router.post("/page-numbers")
+def page_numbers(
+    file: UploadFile = File(...),
+    position: str = Form("bottom-center"),
+    format: str = Form("n"),
+    start: int = Form(1),
+    size: float = Form(10),
+    margin_mm: float = Form(10),
+    pages: Optional[str] = Form(None),
+):
+    """加页码"""
+    input_path = StorageManager.save_upload_file(file, "pageno_input")
+    out_name = StorageManager.output_name(file.filename, "页码", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    page_list = parse_page_indices_str(pages) if pages else None
+    res = _edit_call(lambda: pdf_edit.add_page_numbers(
+        input_path, out_path, position=position, fmt=format, start=start,
+        font_size=size, margin_mm=margin_mm, pages=page_list))
+    return _done(out_name, numbered_count=res["numbered_count"])
+
+
+@router.post("/edit/open")
+def edit_open(file: UploadFile = File(...)):
+    """页面编辑器第一步：保存文件，返回 token 和每页尺寸"""
+    saved = StorageManager.save_upload_file(file, "edit_input")
+    return _edit_call(lambda: pdf_edit.open_session(saved, file.filename))
+
+
+@router.get("/edit/{token}/page/{index}")
+def edit_page(token: str, index: int, width: int = 1000):
+    data = _edit_call(lambda: pdf_edit.render_page(token, index, width))
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+
+class EditBox(BaseModel):
+    page: int = -1
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(ge=0, le=1)
+    h: float = Field(ge=0, le=1)
+
+
+class CropBody(BaseModel):
+    token: str
+    auto: bool = False
+    padding_mm: float = 5
+    boxes: List[EditBox] = []
+    all_pages: bool = False
+    pages: Optional[str] = None
+
+
+class FindBody(BaseModel):
+    token: str
+    terms: List[str] = []
+    patterns: List[str] = []
+    case_sensitive: bool = False
+
+
+class RedactBody(BaseModel):
+    token: str
+    boxes: List[EditBox] = []
+    fill: str = "#000000"
+
+
+class ApplyBody(BaseModel):
+    token: str
+    items: List[Dict[str, Any]] = []
+    label: str = "edit"
+
+
+def _session_out(token: str, label: str):
+    src = pdf_edit.session_file(token)
+    out_name = StorageManager.output_name(src.name, label, ".pdf")
+    return src, out_name, StorageManager.allocate_output_path(out_name)
+
+
+@router.post("/edit/crop")
+def edit_crop(body: CropBody):
+    """裁剪：框选范围（只用到当前页或所有页），或自动去白边"""
+    def run():
+        src, out_name, out_path = _session_out(body.token, "裁剪")
+        page_list = parse_page_indices_str(body.pages) if body.pages else None
+        boxes = [b.model_dump() for b in body.boxes]
+        if body.auto:
+            res = pdf_edit.crop_pages(str(src), out_path, auto=True, padding_mm=body.padding_mm, pages=page_list)
+        elif body.all_pages and boxes:
+            res = pdf_edit.crop_pages(str(src), out_path, box=boxes[0], pages=page_list)
+        else:
+            res = pdf_edit.crop_pages(str(src), out_path, boxes=boxes)
+        return _done(out_name, cropped_count=res["cropped_count"])
+    return _edit_call(run)
+
+
+@router.post("/edit/find")
+def edit_find(body: FindBody):
+    """涂黑前查找关键词 / 身份证号 / 手机号等，返回位置供预览"""
+    def run():
+        src = pdf_edit.session_file(body.token)
+        return {"matches": pdf_edit.find_sensitive(str(src), body.terms, body.patterns, body.case_sensitive)}
+    return _edit_call(run)
+
+
+@router.post("/edit/redact")
+def edit_redact(body: RedactBody):
+    """涂黑脱敏：删除框内的文字、图片和图形"""
+    def run():
+        src, out_name, out_path = _session_out(body.token, "涂黑")
+        boxes = [b.model_dump() for b in body.boxes]
+        if any(b["page"] < 0 for b in boxes):
+            raise pdf_edit.EditError("涂黑区域缺少页码。")
+        res = pdf_edit.redact(str(src), out_path, boxes, fill=body.fill)
+        return _done(out_name, redacted_count=res["redacted_count"], page_count=res["page_count"])
+    return _edit_call(run)
+
+
+@router.post("/edit/apply")
+def edit_apply(body: ApplyBody):
+    """签名 / 编辑：写入文字、图片、方框、高亮、涂白、直线"""
+    label = {"sign": "签名", "edit": "编辑"}.get(body.label, "编辑")
+
+    def run():
+        src, out_name, out_path = _session_out(body.token, label)
+        res = pdf_edit.apply_items(str(src), out_path, body.items)
+        return _done(out_name, item_count=res["item_count"], page_count=res["page_count"])
+    return _edit_call(run)

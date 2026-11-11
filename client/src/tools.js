@@ -16,7 +16,7 @@ export const OOXML = ['.docx', '.xlsx', '.xlsm', '.pptx'];
 export const OFFICE_ALL = ['.docx', '.xlsx', '.xlsm', '.pptx', '.doc', '.xls', '.ppt'];
 export const TEXT_DOCS = ['.pdf', '.docx', '.xlsx', '.xlsm', '.pptx', '.txt', '.md', '.csv'];
 
-export const GROUPS = ['from-pdf', 'to-pdf', 'pages', 'mark', 'security', 'recognize'].map((id) => ({
+export const GROUPS = ['from-pdf', 'to-pdf', 'pages', 'edit', 'mark', 'security', 'recognize'].map((id) => ({
   id,
   get name() { return t(`group.${id}.name`); },
   get desc() { return t(`group.${id}.desc`); },
@@ -112,10 +112,54 @@ const TOOL_DEFS = [
     info: (r) => t('info.rotate', { n: r.rotated_count }),
   },
   {
+    id: 'resize', group: 'pages', icon: '⤢',
+    accept: PDF, endpoint: '/api/pdf/resize', output: '.pdf', thumbs: 'pages', replaceable: true,
+    fields: [
+      { name: 'size', type: 'select', default: 'A4', options: ['A4', 'A3', 'A5', 'B5', 'Letter', 'Legal', 'custom'] },
+      { name: 'orientation', type: 'segmented', default: 'auto', options: ['auto', 'portrait', 'landscape'] },
+      { name: 'fit', type: 'segmented', default: 'fit', hint: true, options: ['fit', 'fill', 'none'] },
+      { name: 'pages', type: 'text', hint: true, placeholder: true },
+      { name: 'width_mm', type: 'number', hint: true, advanced: true },
+      { name: 'height_mm', type: 'number', advanced: true },
+      { name: 'margin_mm', type: 'number', hint: true, advanced: true },
+    ],
+    info: (r) => t('info.resize', { n: r.resized_count, size: r.size }),
+  },
+  {
+    id: 'crop', group: 'pages', icon: '⌗',
+    accept: PDF, custom: 'pageedit', replaceable: true,
+    info: (r) => t('info.crop', { n: r.cropped_count }),
+  },
+  {
     id: 'compress', group: 'pages', icon: '⇲',
     accept: PDF, endpoint: '/api/pdf/compress', output: '.pdf', replaceable: true,
     fields: [{ name: 'quality', type: 'segmented', default: '75', options: ['85', '75', '50'] }],
     info: (r) => t('info.compress', { from: formatBytes(r.original_size), to: formatBytes(r.compressed_size), pct: r.reduction_percent }),
+  },
+
+  // ---------- 编辑与签名 ----------
+  {
+    id: 'edit-pdf', group: 'edit', icon: '✎',
+    accept: PDF, custom: 'pageedit', replaceable: true,
+    info: (r) => t('info.edit-pdf', { n: r.item_count }),
+  },
+  {
+    id: 'sign', group: 'edit', icon: '✍',
+    accept: PDF, custom: 'pageedit', replaceable: true,
+    info: (r) => t('info.sign', { n: r.item_count }),
+  },
+  {
+    id: 'page-numbers', group: 'edit', icon: '#',
+    accept: PDF, endpoint: '/api/pdf/page-numbers', output: '.pdf', thumbs: 'pages', replaceable: true,
+    fields: [
+      { name: 'position', type: 'select', default: 'bottom-center', options: ['bottom-center', 'bottom-right', 'bottom-left', 'top-center', 'top-right', 'top-left'] },
+      { name: 'format', type: 'select', default: 'n', options: ['n', 'n_total', 'dash', 'cn', 'cn_total', 'en', 'en_total'] },
+      { name: 'pages', type: 'text', hint: true, placeholder: true },
+      { name: 'start', type: 'number', default: '1', hint: true, advanced: true },
+      { name: 'size', type: 'number', default: '10', advanced: true },
+      { name: 'margin_mm', type: 'number', default: '10', hint: true, advanced: true },
+    ],
+    info: (r) => t('info.page-numbers', { n: r.numbered_count }),
   },
 
   // ---------- 水印与印章 ----------
@@ -168,6 +212,12 @@ const TOOL_DEFS = [
       { name: 'mode', type: 'select', default: 'smart', options: ['smart', 'digits4', 'years'] },
       { name: 'hints', hint: true, type: 'text', placeholder: true },
     ],
+  },
+
+  {
+    id: 'redact', group: 'security', icon: '▬',
+    accept: PDF, custom: 'pageedit', replaceable: true,
+    info: (r) => t('info.redact', { n: r.redacted_count, pages: r.page_count }),
   },
 
   // ---------- 识别与比对 ----------

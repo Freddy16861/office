@@ -225,8 +225,18 @@ export function mountWatermark(host, { file, onChange = () => {} }) {
   };
 }
 
-/** 工具页 */
-export function renderWatermarkTool(view, tool) {
+/** Shell text; the page editor (pageedit.js) reuses this shell and passes its own text */
+function shellLabels(opts) {
+  return {
+    confirm: t('wm.confirm'), run: t('wm.run'), ready: t('wm.dockReady'), empty: t('wm.dockEmpty'), oneFile: t('wm.oneFile'),
+    ...(opts.labels ? opts.labels() : {}),
+  };
+}
+
+/** Tool page; opts.mount swaps in a different workspace (default: remove watermark) */
+export function renderWatermarkTool(view, tool, opts = {}) {
+  const L = shellLabels(opts);
+  const mount = opts.mount || mountWatermark;
   const group = GROUPS.find((g) => g.id === tool.group);
   view.innerHTML = html`
     <div class="page-head">
@@ -244,11 +254,11 @@ export function renderWatermarkTool(view, tool) {
             <div class="section-title"><span class="section-number">01</span><h3>${t('tool.chooseFiles')}</h3></div>
             <span class="panel-caption">${t('tool.supports', { exts: tool.accept.join(' ') })}</span>
           </div>
-          <div class="dropzone" id="tool-dropzone"><span class="dropzone-icon">⇣</span><strong>${t('tool.drop')}</strong><small>${t('wm.oneFile')}</small></div>
+          <div class="dropzone" id="tool-dropzone"><span class="dropzone-icon">⇣</span><strong>${t('tool.drop')}</strong><small>${L.oneFile}</small></div>
           <ul class="file-list" id="tool-files"></ul>
         </section>
         <section class="studio-panel" id="wm-panel" hidden>
-          <div class="panel-heading"><div class="section-title"><span class="section-number">02</span><h3>${t('wm.confirm')}</h3></div></div>
+          <div class="panel-heading"><div class="section-title"><span class="section-number">02</span><h3>${L.confirm}</h3></div></div>
           <div id="wm-host"></div>
         </section>
       </div>
@@ -263,7 +273,7 @@ export function renderWatermarkTool(view, tool) {
     </div>
     <div class="dock">
       <div class="dock-summary"><strong id="dock-title"></strong><small id="dock-sub"></small></div>
-      <button class="dock-primary" id="run-btn" disabled>${t('wm.run')}</button>
+      <button class="dock-primary" id="run-btn" disabled>${L.run}</button>
     </div>`;
 
   const files = [];
@@ -274,7 +284,7 @@ export function renderWatermarkTool(view, tool) {
 
   function updateDock() {
     runBtn.disabled = busy || !work || !work.canRun;
-    $('#dock-title', view).textContent = !files.length ? t('tool.noFiles') : work && work.canRun ? t('wm.dockReady') : t('wm.dockEmpty');
+    $('#dock-title', view).textContent = !files.length ? t('tool.noFiles') : work && work.canRun ? L.ready : L.empty;
     $('#dock-sub', view).textContent = files.length ? files[0].name : t('tool.dockSub');
   }
 
@@ -285,7 +295,7 @@ export function renderWatermarkTool(view, tool) {
     if (file) files.push(file);
     renderFileList($('#tool-files', view), files, { onChange: () => setFile(files[0] || null) });
     $('#wm-panel', view).hidden = !file;
-    if (file) work = mountWatermark($('#wm-host', view), { file, onChange: updateDock });
+    if (file) work = mount($('#wm-host', view), { file, tool, onChange: updateDock });
     updateDock();
   }
 
@@ -313,7 +323,7 @@ export function renderWatermarkTool(view, tool) {
       toast(err.message, 'error');
     } finally {
       busy = false;
-      runBtn.textContent = t('wm.run');
+      runBtn.textContent = L.run;
       updateDock();
     }
   });
@@ -327,14 +337,16 @@ export function renderWatermarkTool(view, tool) {
 }
 
 /** 文档阅读器里的弹窗：页面框选需要比右侧面板更大的空间 */
-export function openWatermarkDialog({ file, tool, onResult }) {
+export function openWatermarkDialog({ file, tool, onResult, ...opts }) {
+  const L = shellLabels(opts);
+  const mount = opts.mount || mountWatermark;
   const dlg = document.createElement('dialog');
   dlg.className = 'preview-dialog wm-dialog';
   dlg.innerHTML = html`
     <div class="preview-head">
       <div><strong>${tool.name}</strong> <small class="muted">${escapeHtml(file.name)}</small></div>
       <div class="preview-actions">
-        <button class="dock-primary small" id="wm-dialog-run" disabled>${t('wm.run')}</button>
+        <button class="dock-primary small" id="wm-dialog-run" disabled>${L.run}</button>
         <button class="icon-button" data-close aria-label="${t('doc.closePanel')}">×</button>
       </div>
     </div>
@@ -342,7 +354,7 @@ export function openWatermarkDialog({ file, tool, onResult }) {
   document.body.appendChild(dlg);
   const runBtn = $('#wm-dialog-run', dlg);
   let busy = false;
-  const work = mountWatermark($('#wm-dialog-host', dlg), { file, onChange: () => { runBtn.disabled = busy || !work.canRun; } });
+  const work = mount($('#wm-dialog-host', dlg), { file, tool, onChange: () => { runBtn.disabled = busy || !work.canRun; } });
   const close = () => {
     if (busy) return;
     work.dispose();
@@ -363,7 +375,7 @@ export function openWatermarkDialog({ file, tool, onResult }) {
     } catch (err) {
       busy = false;
       runBtn.disabled = false;
-      runBtn.textContent = t('wm.run');
+      runBtn.textContent = L.run;
       toast(err.message, 'error');
     }
   });
