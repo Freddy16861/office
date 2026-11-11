@@ -461,7 +461,46 @@ def redact(
 
 # ---------------------------------------------------------------- 签名 / 编辑
 
-ITEM_TYPES = ("text", "image", "rect", "highlight", "whiteout", "line")
+ITEM_TYPES = ("text", "image", "rect", "highlight", "whiteout", "line", "seam")
+
+
+def _seam_stamp(doc: pymupdf.Document, blob: bytes, it: Dict[str, Any]) -> List[int]:
+    """骑缝章：把印章竖着切成 N 条，第 k 条贴在第 k 页（看到的页面）的右边缘（或左边缘），
+    所有页叠在一起时右边缘能拼出完整的印章。y 是印章中心在页面高度上的比例。"""
+    import cv2  # 已是项目依赖（去水印也用到）
+
+    chosen = _targets(len(doc), it.get("pages") or None)
+    if len(chosen) < 2:
+        raise EditError("骑缝章至少需要 2 页。")
+    img = cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise EditError("印章图片无法识别。")
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA)
+    elif img.shape[2] == 3:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+    h_px, w_px = img.shape[:2]
+    n = len(chosen)
+    size = min(max(float(it.get("size_mm") or 40), 10.0), 120.0) * MM  # 印章宽度
+    height = size * h_px / w_px
+    strip = size / n
+    yc = min(max(float(it.get("y", 0.5)), 0.0), 1.0)
+    left_side = it.get("side") == "left"  # 左侧骑缝时切条顺序反过来，叠起来同样能拼出完整印章
+    for k, i in enumerate(chosen):
+        part = n - 1 - k if left_side else k
+        x0 = int(round(part * w_px / n))
+        x1 = max(x0 + 1, int(round((part + 1) * w_px / n)))
+        ok, buf = cv2.imencode(".png", img[:, x0:x1])
+        if not ok:
+            raise EditError("印章图片处理失败。")
+        page = doc[i]
+        w, h = page.rect.width, page.rect.height
+        top = min(max(yc * h - height / 2, 0), max(h - height, 0))
+        part_x = 0 if left_side else w - strip
+        vis = pymupdf.Rect(part_x, top, part_x + strip, top + height)
+        rect = (vis * page.derotation_matrix).normalize()
+        page.insert_image(rect, stream=buf.tobytes(), keep_proportion=False, rotate=page.rotation, overlay=True)
+    return chosen
 
 
 def apply_items(input_path: str, output_path: str, items: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -479,6 +518,14 @@ def apply_items(input_path: str, output_path: str, items: Sequence[Dict[str, Any
             kind = it.get("type")
             if kind not in ITEM_TYPES:
                 raise EditError("不支持的编辑类型。")
+            if kind == "seam":
+                key = it.get("data") or ""
+                if key not in images:
+                    images[key] = _decode_image(key)
+                stamped = _seam_stamp(doc, images[key], it)
+                placed += 1
+                pages_touched.update(stamped)
+                continue
             idx = int(it.get("page", 0))
             idxs = range(len(doc)) if idx == -1 else [idx]
             for i in idxs:
@@ -521,6 +568,188 @@ def apply_items(input_path: str, output_path: str, items: Sequence[Dict[str, Any
 
 
 # ---------------------------------------------------------------- 编辑会话（页面预览）
+
+# ---------------------------------------------------------------- 页眉页脚
+
+HF_SLOTS = ("header_left", "header_center", "header_right", "footer_left", "footer_center", "footer_right")
+
+
+def add_header_footer(
+    input_path: str,
+    output_path: str,
+    texts: Dict[str, str],
+    font_size: float = 9,
+    margin_mm: float = 10,
+    pages: Optional[Sequence[int]] = None,
+    start: int = 1,
+    color: str = "#333333",
+    filename: str = "",
+    divider: str = "none",
+) -> Dict[str, Any]:
+    """页眉页脚：左中右各一段文字，可用 {page} {total} {date} {file} 占位。
+    divider：none / header（页眉下画线）/ footer（页脚上画线）/ both"""
+    import datetime
+
+    slots = {k: (texts.get(k) or "").strip() for k in HF_SLOTS}
+    if not any(slots.values()):
+        raise EditError("请至少填写一处页眉或页脚文字。")
+    fs = min(max(float(font_size), 5.0), 36.0)
+    margin = min(max(float(margin_mm), 2.0), 60.0) * MM
+    rgb = _color(color, (0.2, 0.2, 0.2))
+    today = datetime.date.today()
+    stem = Path(filename or "").stem
+
+    doc = _open(input_path)
+    try:
+        chosen = _targets(len(doc), pages)
+        total = len(chosen) + int(start) - 1
+        for k, i in enumerate(chosen):
+            page = doc[i]
+            w, h = page.rect.width, page.rect.height
+            line_h = fs * 1.6
+            values = {"page": int(start) + k, "total": total, "date": today.isoformat(),
+                      "date_cn": f"{today.year}年{today.month}月{today.day}日", "file": stem}
+            for key, raw in slots.items():
+                if not raw:
+                    continue
+                try:
+                    label = raw.format(**values)
+                except (KeyError, IndexError, ValueError):
+                    label = raw  # 写错占位符时原样输出
+                where, side = key.split("_")
+                y0 = margin if where == "header" else h - margin - line_h
+                vis = pymupdf.Rect(margin, y0, w - margin, y0 + line_h)
+                align = {"left": 0, "center": 1, "right": 2}[side]
+                _fit_text(page, vis, label, fs, rgb, align)
+            for where in ("header", "footer"):
+                if divider in (where, "both"):
+                    y = margin + line_h + 1 if where == "header" else h - margin - line_h - 1
+                    a = pymupdf.Point(margin, y) * page.derotation_matrix
+                    b = pymupdf.Point(w - margin, y) * page.derotation_matrix
+                    page.draw_line(a, b, color=rgb, width=0.6, overlay=True)
+        _save(doc, output_path, subset=True)
+        return {"output_path": output_path, "page_count": len(chosen)}
+    finally:
+        doc.close()
+
+
+# ---------------------------------------------------------------- 批注（PDF 标准注释，可在任何阅读器里查看、修改、删除）
+
+ANNOT_KINDS = ("hl", "ul", "so", "box", "note")
+ANNOT_COLORS = {"hl": (1, 0.85, 0.1), "ul": (0.12, 0.35, 0.85), "so": (0.85, 0.1, 0.1), "box": (0.85, 0.1, 0.1), "note": (1, 0.8, 0.1)}
+ANNOT_NAMES = {
+    pymupdf.PDF_ANNOT_HIGHLIGHT: "hl", pymupdf.PDF_ANNOT_UNDERLINE: "ul", pymupdf.PDF_ANNOT_STRIKE_OUT: "so",
+    pymupdf.PDF_ANNOT_SQUIGGLY: "ul", pymupdf.PDF_ANNOT_SQUARE: "box", pymupdf.PDF_ANNOT_CIRCLE: "box",
+    pymupdf.PDF_ANNOT_TEXT: "note", pymupdf.PDF_ANNOT_FREE_TEXT: "text", pymupdf.PDF_ANNOT_INK: "ink",
+    pymupdf.PDF_ANNOT_STAMP: "stamp", pymupdf.PDF_ANNOT_LINE: "line", pymupdf.PDF_ANNOT_POLYGON: "shape",
+    pymupdf.PDF_ANNOT_POLY_LINE: "shape", pymupdf.PDF_ANNOT_CARET: "note", pymupdf.PDF_ANNOT_FILE_ATTACHMENT: "file",
+}
+SKIP_ANNOTS = {pymupdf.PDF_ANNOT_LINK, pymupdf.PDF_ANNOT_WIDGET, pymupdf.PDF_ANNOT_POPUP}
+
+
+def list_annotations(input_path: str) -> List[Dict[str, Any]]:
+    """已有的批注（不含链接、表单控件），坐标是看到的页面上的比例"""
+    found: List[Dict[str, Any]] = []
+    doc = _open(input_path)
+    try:
+        for pno, page in enumerate(doc):
+            w, h = page.rect.width, page.rect.height
+            for a in page.annots():
+                if a.type[0] in SKIP_ANNOTS:
+                    continue
+                vis = (a.rect * page.rotation_matrix).normalize()
+                info = a.info
+                found.append({
+                    "page": pno, "xref": a.xref, "kind": ANNOT_NAMES.get(a.type[0], "other"),
+                    "content": (info.get("content") or "")[:500], "author": (info.get("title") or "")[:80],
+                    "x": round(vis.x0 / w, 5), "y": round(vis.y0 / h, 5),
+                    "w": round(vis.width / w, 5), "h": round(vis.height / h, 5),
+                })
+        return found
+    finally:
+        doc.close()
+
+
+def _words_in(page: pymupdf.Page, area: pymupdf.Rect) -> List[pymupdf.Rect]:
+    """框里的文字（按字切分，中文没有空格时也能只标到框住的字）；字的一半以上在框里才算"""
+    picked: List[pymupdf.Rect] = []
+    for _, rects in _line_chars(page):
+        line: Optional[pymupdf.Rect] = None
+        for r in rects:
+            inter = r & area
+            if r.is_empty or inter.is_empty or inter.get_area() < 0.5 * r.get_area():
+                if line is not None:
+                    picked.append(line)
+                    line = None
+                continue
+            line = r if line is None else line | r
+        if line is not None:
+            picked.append(line)
+    return picked
+
+
+def annotate(
+    input_path: str,
+    output_path: str,
+    items: Sequence[Dict[str, Any]] = (),
+    delete: Sequence[Dict[str, int]] = (),
+    author: str = "",
+) -> Dict[str, Any]:
+    """添加批注：hl 高亮 / ul 下划线 / so 删除线（框住的文字；框里没有文字时标整个框）、box 方框、note 便签；
+    每项可带 comment（批注内容）和 color；delete 是要删除的已有批注 [{page, xref}]"""
+    if not items and not delete:
+        raise EditError("还没有添加或删除任何批注。")
+    author = (author or "").strip()[:60]
+    doc = _open(input_path)
+    try:
+        removed = 0
+        for d in delete:
+            idx = int(d.get("page", -1))
+            if not 0 <= idx < len(doc):
+                raise EditError("批注的页码超出范围。")
+            page = doc[idx]
+            annot = page.load_annot(int(d.get("xref", 0)))
+            if annot is not None:
+                page.delete_annot(annot)
+                removed += 1
+        added = 0
+        for it in items:
+            kind = it.get("type")
+            if kind not in ANNOT_KINDS:
+                raise EditError("不支持的批注类型。")
+            idx = int(it.get("page", 0))
+            if not 0 <= idx < len(doc):
+                raise EditError("批注的页码超出范围。")
+            page = doc[idx]
+            comment = str(it.get("comment") or "").strip()[:4000]
+            color = _color(it.get("color"), ANNOT_COLORS[kind])
+            if kind == "note":
+                vis = _visible_rect(page, it)
+                annot = page.add_text_annot(vis.tl * page.derotation_matrix, comment or " ", icon="Comment")
+            else:
+                rect = _page_rect(page, it)
+                if rect.is_empty:
+                    continue
+                if kind == "box":
+                    annot = page.add_rect_annot(rect)
+                    annot.set_border(width=1.5)
+                else:
+                    quads = _words_in(page, rect) or [rect]
+                    add = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot, "so": page.add_strikeout_annot}[kind]
+                    annot = add(quads)
+            annot.set_colors(stroke=color)
+            if kind == "hl":
+                annot.set_opacity(0.6)
+            annot.set_info(content=comment, title=author)
+            annot.update()
+            added += 1
+        if not added and not removed:
+            raise EditError("添加的批注都是空的。")
+        _save(doc, output_path)
+        return {"output_path": output_path, "added": added, "removed": removed}
+    finally:
+        doc.close()
+
 
 def _session_dir(token: str) -> Path:
     if not TOKEN.match(token or ""):

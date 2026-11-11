@@ -149,6 +149,34 @@ const TOOL_DEFS = [
     info: (r) => t('info.sign', { n: r.item_count }),
   },
   {
+    id: 'stamp', group: 'edit', icon: '㊞',
+    accept: PDF, custom: 'pageedit', replaceable: true,
+    info: (r) => t('info.stamp', { n: r.item_count, pages: r.page_count }),
+  },
+  {
+    id: 'annotate', group: 'edit', icon: '✐',
+    accept: PDF, custom: 'pageedit', replaceable: true,
+    info: (r) => t('info.annotate', { added: r.added, removed: r.removed }),
+  },
+  {
+    id: 'header-footer', group: 'edit', icon: '☰',
+    accept: PDF, endpoint: '/api/pdf/header-footer', output: '.pdf', thumbs: 'pages', replaceable: true,
+    fields: [
+      { name: 'header_left', type: 'text', placeholder: true, hint: true },
+      { name: 'header_center', type: 'text', placeholder: true },
+      { name: 'header_right', type: 'text', placeholder: true },
+      { name: 'footer_left', type: 'text', placeholder: true },
+      { name: 'footer_center', type: 'text', placeholder: true },
+      { name: 'footer_right', type: 'text', placeholder: true },
+      { name: 'pages', type: 'text', hint: true, placeholder: true },
+      { name: 'divider', type: 'segmented', default: 'none', options: ['none', 'header', 'footer', 'both'], advanced: true },
+      { name: 'size', type: 'number', default: '9', advanced: true },
+      { name: 'margin_mm', type: 'number', default: '10', hint: true, advanced: true },
+      { name: 'start', type: 'number', default: '1', hint: true, advanced: true },
+    ],
+    info: (r) => t('info.header-footer', { n: r.page_count }),
+  },
+  {
     id: 'page-numbers', group: 'edit', icon: '#',
     accept: PDF, endpoint: '/api/pdf/page-numbers', output: '.pdf', thumbs: 'pages', replaceable: true,
     fields: [

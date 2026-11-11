@@ -50,6 +50,9 @@ function ribbonFor(info) {
     tabs.push({ id: 'edit', name: t('doc.tab.edit'), items: [
       { ...tool('edit-pdf'), icon: '✎', label: t('doc.btn.editPdf') },
       { ...tool('sign'), icon: '✍', label: t('doc.btn.sign') },
+      { ...tool('stamp'), icon: '㊞', label: t('doc.btn.stamp') },
+      { ...tool('annotate'), icon: '✐', label: t('doc.btn.annotate') },
+      { ...tool('header-footer'), icon: '☰', label: t('doc.btn.headerFooter') },
       { ...tool('page-numbers'), icon: '#', label: t('doc.btn.pageNumbers') },
       { sep: true },
       { ...tool('crop'), icon: '⌗', label: t('doc.btn.crop') },

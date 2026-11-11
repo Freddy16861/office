@@ -580,10 +580,69 @@ def edit_redact(body: RedactBody):
 @router.post("/edit/apply")
 def edit_apply(body: ApplyBody):
     """签名 / 编辑：写入文字、图片、方框、高亮、涂白、直线"""
-    label = {"sign": "签名", "edit": "编辑"}.get(body.label, "编辑")
+    label = {"sign": "签名", "edit": "编辑", "stamp": "盖章"}.get(body.label, "编辑")
 
     def run():
         src, out_name, out_path = _session_out(body.token, label)
-        res = pdf_edit.apply_items(str(src), out_path, body.items)
+        items = [dict(it) for it in body.items]
+        for it in items:  # 骑缝章的页码范围可以写成「1-5」
+            if it.get("type") == "seam" and isinstance(it.get("pages"), str):
+                it["pages"] = parse_page_indices_str(it["pages"]) if it["pages"].strip() else None
+        res = pdf_edit.apply_items(str(src), out_path, items)
         return _done(out_name, item_count=res["item_count"], page_count=res["page_count"])
+    return _edit_call(run)
+
+
+@router.post("/header-footer")
+def header_footer(
+    file: UploadFile = File(...),
+    header_left: str = Form(""),
+    header_center: str = Form(""),
+    header_right: str = Form(""),
+    footer_left: str = Form(""),
+    footer_center: str = Form(""),
+    footer_right: str = Form(""),
+    size: float = Form(9),
+    margin_mm: float = Form(10),
+    start: int = Form(1),
+    divider: str = Form("none"),
+    pages: Optional[str] = Form(None),
+):
+    """页眉页脚：左中右文字，支持 {page} {total} {date} {date_cn} {file}"""
+    input_path = StorageManager.save_upload_file(file, "hf_input")
+    out_name = StorageManager.output_name(file.filename, "页眉页脚", ".pdf")
+    out_path = StorageManager.allocate_output_path(out_name)
+    page_list = parse_page_indices_str(pages) if pages else None
+    texts = dict(header_left=header_left, header_center=header_center, header_right=header_right,
+                 footer_left=footer_left, footer_center=footer_center, footer_right=footer_right)
+    res = _edit_call(lambda: pdf_edit.add_header_footer(
+        input_path, out_path, texts, font_size=size, margin_mm=margin_mm, pages=page_list,
+        start=start, filename=file.filename or "", divider=divider))
+    return _done(out_name, page_count=res["page_count"])
+
+
+class TokenBody(BaseModel):
+    token: str
+
+
+class AnnotateBody(BaseModel):
+    token: str
+    items: List[Dict[str, Any]] = []
+    delete: List[Dict[str, int]] = []
+    author: str = ""
+
+
+@router.post("/edit/annots")
+def edit_annots(body: TokenBody):
+    """列出文件里已有的批注"""
+    return _edit_call(lambda: {"annots": pdf_edit.list_annotations(str(pdf_edit.session_file(body.token)))})
+
+
+@router.post("/edit/annotate")
+def edit_annotate(body: AnnotateBody):
+    """添加 / 删除批注（PDF 标准注释）"""
+    def run():
+        src, out_name, out_path = _session_out(body.token, "批注")
+        res = pdf_edit.annotate(str(src), out_path, body.items, body.delete, body.author)
+        return _done(out_name, added=res["added"], removed=res["removed"])
     return _edit_call(run)

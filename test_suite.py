@@ -261,6 +261,78 @@ def check_pdf_edit(temp_dir):
         assert client.post("/api/pdf/edit/apply", json=bad).status_code == 400
 
 
+def check_stamp_annot_header(temp_dir):
+    """盖章与骑缝章、批注（添加 / 列出 / 删除）、页眉页脚"""
+    import base64
+    src = os.path.join(temp_dir, "stamp_src.pdf")
+    d = pymupdf.open()
+    for n in range(4):
+        p = d.new_page()
+        p.insert_text((60, 100), f"第{n + 1}页 合同金额人民币壹拾万元整", fontname="china-s", fontsize=12)
+    d[2].set_rotation(90)
+    d[0].add_text_annot((300, 300), "旧批注")
+    d.save(src)
+    d.close()
+
+    def out(res):
+        return pymupdf.open(str(StorageManager.find_file(res["filename"])))
+
+    # 页眉页脚：占位符、分隔线；什么都没填时报错
+    with open(src, "rb") as f:
+        res = client.post("/api/pdf/header-footer", files={"file": ("合同.pdf", f)},
+                          data={"header_left": "{file}", "footer_center": "第 {page} 页 共 {total} 页", "divider": "both"})
+    assert res.status_code == 200, res.text
+    with out(res.json()) as o:
+        assert all("合同" in p.get_text() and f"第 {i + 1} 页 共 4 页" in p.get_text() for i, p in enumerate(o))
+        assert sum(1 for g in o[0].get_drawings() if g["type"] == "s") == 2  # 页眉、页脚两条分隔线
+    with open(src, "rb") as f:
+        assert client.post("/api/pdf/header-footer", files={"file": ("a.pdf", f)}).status_code == 400
+
+    with open(src, "rb") as f:
+        tok = client.post("/api/pdf/edit/open", files={"file": ("合同.pdf", f)}).json()["token"]
+
+    # 盖章 + 骑缝章：每页边缘一条，4 条拼回完整印章宽度
+    seal = np.zeros((300, 300, 4), np.uint8)
+    cv2.circle(seal, (150, 150), 140, (30, 30, 220, 255), 12)
+    data = "data:image/png;base64," + base64.b64encode(cv2.imencode(".png", seal)[1].tobytes()).decode()
+    items = [{"type": "seam", "page": -1, "x": 0, "y": 0.5, "w": 0, "h": 0, "data": data, "size_mm": 40, "pages": "1-4"},
+             {"type": "image", "page": 3, "x": 0.6, "y": 0.7, "w": 0.2, "h": 0.14, "data": data}]
+    res = client.post("/api/pdf/edit/apply", json={"token": tok, "label": "stamp", "items": items})
+    assert res.status_code == 200, res.text
+    assert "盖章" in res.json()["filename"]
+    with out(res.json()) as o:
+        assert [len(p.get_images()) for p in o] == [1, 1, 1, 2]
+        widths = []
+        for p in o:
+            r = (p.get_image_rects(p.get_images()[0][0])[0] * p.rotation_matrix).normalize()
+            assert abs(r.x1 - p.rect.width) < 1, (r, p.rect)  # 贴在看到的页面右边缘
+            widths.append(r.width)
+        assert abs(sum(widths) - 40 * 72 / 25.4) < 1, widths
+    one = {"type": "seam", "page": -1, "x": 0, "y": 0.5, "w": 0, "h": 0, "data": data, "pages": "2"}
+    assert client.post("/api/pdf/edit/apply", json={"token": tok, "items": [one]}).status_code == 400
+
+    # 批注：列出已有、按字高亮、便签、删除旧批注
+    annots = client.post("/api/pdf/edit/annots", json={"token": tok}).json()["annots"]
+    assert len(annots) == 1 and annots[0]["content"] == "旧批注" and annots[0]["kind"] == "note"
+    body = {"token": tok, "author": "张三",
+            "items": [{"type": "hl", "page": 0, "x": 0.05, "y": 0.09, "w": 0.2, "h": 0.04, "comment": "金额核对"},
+                      {"type": "note", "page": 2, "x": 0.5, "y": 0.5, "w": 0, "h": 0, "comment": "请法务确认"},
+                      {"type": "box", "page": 1, "x": 0.1, "y": 0.1, "w": 0.3, "h": 0.1},
+                      {"type": "so", "page": 1, "x": 0.05, "y": 0.09, "w": 0.5, "h": 0.04}],
+            "delete": [{"page": 0, "xref": annots[0]["xref"]}]}
+    res = client.post("/api/pdf/edit/annotate", json=body)
+    assert res.status_code == 200, res.text
+    assert res.json()["added"] == 4 and res.json()["removed"] == 1
+    with out(res.json()) as o:
+        found = [(p.number, a.type[1], a.info["content"], a.info["title"]) for p in o for a in p.annots()]
+        assert (0, "Highlight", "金额核对", "张三") in found and (2, "Text", "请法务确认", "张三") in found
+        assert not any(c == "旧批注" for _, _, c, _ in found)
+        first = o[0]  # 批注对象依附于页对象，页要先留住
+        hl = [a for a in first.annots() if a.type[1] == "Highlight"][0]
+        assert hl.rect.width < 0.3 * first.rect.width  # 只标框住的字，不是整行
+    assert client.post("/api/pdf/edit/annotate", json={"token": tok}).status_code == 400
+
+
 def run_tests():
     print(">>> 1. 测试健康检查 API...")
     res = client.get("/api/health")
@@ -596,8 +668,12 @@ def run_tests():
     check_pdf_edit(temp_dir)
     print("   [OK] 调整页面大小、加页码、裁剪、涂黑脱敏、签名、编辑 PDF 均正常")
 
+    print(">>> 22. 测试盖章与骑缝章、批注、页眉页脚...")
+    check_stamp_annot_header(temp_dir)
+    print("   [OK] 盖章、骑缝章、批注添加与删除、页眉页脚均正常")
+
     print("\n==========================================")
-    print(" 全部 21 项功能自动化测试通过！")
+    print(" 全部 22 项功能自动化测试通过！")
     print("==========================================")
 
 if __name__ == "__main__":
