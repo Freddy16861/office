@@ -496,6 +496,17 @@ def edit_page(token: str, index: int, width: int = 1000):
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
 
+@router.get("/edit/{token}/text/{index}")
+def edit_text(token: str, index: int):
+    return {"spans": _edit_call(lambda: pdf_edit.editable_text(token, index))}
+
+
+class TextReplacement(BaseModel):
+    page: int = Field(ge=0)
+    span: int = Field(ge=0)
+    text: str = Field(max_length=2000)
+
+
 class EditBox(BaseModel):
     page: int = -1
     x: float = Field(ge=0, le=1)
@@ -530,6 +541,10 @@ class ApplyBody(BaseModel):
     token: str
     items: List[Dict[str, Any]] = []
     label: str = "edit"
+    replacements: List[TextReplacement] = []
+    annotations: List[Dict[str, Any]] = []
+    delete_annotations: List[Dict[str, int]] = []
+    author: str = ""
 
 
 def _session_out(token: str, label: str):
@@ -588,7 +603,10 @@ def edit_apply(body: ApplyBody):
         for it in items:  # 骑缝章的页码范围可以写成「1-5」
             if it.get("type") == "seam" and isinstance(it.get("pages"), str):
                 it["pages"] = parse_page_indices_str(it["pages"]) if it["pages"].strip() else None
-        res = pdf_edit.apply_items(str(src), out_path, items)
+        res = pdf_edit.apply_items(
+            str(src), out_path, items, [r.model_dump() for r in body.replacements],
+            annotations=body.annotations, delete_annotations=body.delete_annotations, author=body.author,
+        )
         return _done(out_name, item_count=res["item_count"], page_count=res["page_count"])
     return _edit_call(run)
 

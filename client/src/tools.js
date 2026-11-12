@@ -161,11 +161,6 @@ const TOOL_DEFS = [
     info: (r) => t('info.stamp', { n: r.item_count, pages: r.page_count }),
   },
   {
-    id: 'annotate', group: 'edit', icon: '✐',
-    accept: PDF, custom: 'pageedit', replaceable: true,
-    info: (r) => t('info.annotate', { added: r.added, removed: r.removed }),
-  },
-  {
     id: 'header-footer', group: 'edit', icon: '☰',
     accept: PDF, endpoint: '/api/pdf/header-footer', output: '.pdf', thumbs: 'pages', replaceable: true,
     fields: [

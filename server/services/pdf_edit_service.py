@@ -503,17 +503,121 @@ def _seam_stamp(doc: pymupdf.Document, blob: bytes, it: Dict[str, Any]) -> List[
     return chosen
 
 
-def apply_items(input_path: str, output_path: str, items: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+def _text_spans(page):
+    spans = []
+    for block in page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
+        for line in block.get("lines", []):
+            for span in line["spans"]:
+                spans.append((line["dir"], span))
+    return spans
+
+
+def _editable_spans(page, spans):
+    if page.rotation:
+        return {}
+    visible_origins = {
+        (round(origin[0], 2), round(origin[1], 2), code)
+        for run in page.get_texttrace()
+        if run["type"] == 0 and run["opacity"] > 0
+        for code, _, origin, _ in run["chars"]
+    }
+    result = {}
+    for index, (direction, span) in enumerate(spans):
+        chars = [c for c in span["chars"] if not c["c"].isspace()]
+        if direction != (1.0, 0.0) or not chars or not all(
+            (round(c["origin"][0], 2), round(c["origin"][1], 2), ord(c["c"])) in visible_origins
+            for c in chars
+        ):
+            continue
+        result[index] = span
+    return result
+
+
+def editable_text(token, index):
+    with _open(session_file(token)) as doc:
+        if not 0 <= index < len(doc):
+            raise EditError("页码超出范围。")
+        page = doc[index]
+        return [
+            {"id": index, "text": "".join(c["c"] for c in span["chars"]),
+             "bbox": span["bbox"], "size": span["size"],
+             "glyphs": [c["bbox"] for c in span["chars"]]}
+            for index, span in _editable_spans(page, _text_spans(page)).items()
+        ]
+
+
+def _replace_text(doc, replacements):
+    by_page = {}
+    for replacement in replacements:
+        index, span_id, text = replacement["page"], replacement["span"], replacement["text"]
+        if not 0 <= index < len(doc) or "\n" in text or "\r" in text:
+            raise EditError("文字替换仅支持同一行。")
+        edits = by_page.setdefault(index, {})
+        if span_id in edits:
+            raise EditError("同一文字段不能重复替换。")
+        edits[span_id] = text
+
+    for index, edits in by_page.items():
+        page = doc[index]
+        spans = _text_spans(page)
+        editable = _editable_spans(page, spans)
+        if not edits.keys() <= editable.keys():
+            raise EditError("该文字段无法编辑，请重新打开文档。")
+        other_glyphs = [
+            pymupdf.Rect(char["bbox"])
+            for span_id, (_, span) in enumerate(spans) if span_id not in edits
+            for char in span["chars"] if not char["c"].isspace()
+        ]
+        inserts = []
+        for span_id, text in edits.items():
+            span = editable[span_id]
+            rect = pymupdf.Rect(span["bbox"])
+            for char in span["chars"]:
+                glyph = pymupdf.Rect(char["bbox"])
+                if glyph.is_empty:
+                    continue
+                # Intersect the selected glyph without touching neighboring runs.
+                center = (glyph.tl + glyph.br) / 2
+                mark = pymupdf.Rect(center.x - .05, center.y - .05, center.x + .05, center.y + .05)
+                if any(mark.intersects(other) for other in other_glyphs):
+                    raise EditError("所选文字与相邻文字重叠，无法安全替换。")
+                page.add_redact_annot(mark, fill=False, cross_out=False)
+            if not text.strip():
+                continue
+            flags = span["flags"]
+            names = ("helv", "hebo", "heit", "hebi")
+            font_name = names[bool(flags & 16) + 2 * bool(flags & 2)]
+            font = pymupdf.Font(font_name)
+            if any(not font.has_glyph(ord(c)) for c in text):
+                font = pymupdf.Font("cjk")
+                font_name = CJK_FONT
+                if any(not font.has_glyph(ord(c)) for c in text):
+                    raise EditError("替换文字包含当前字体不支持的字符。")
+            width = font.text_length(text, fontsize=span["size"])
+            size = span["size"] * min(1, rect.width / max(width, 0.1))
+            if size < min(4, span["size"]):
+                raise EditError("替换文字太长，无法放进原文字区域。")
+            color = pymupdf.sRGB_to_pdf(span["color"])
+            inserts.append((span["origin"], text, font_name, size, color))
+        page.apply_redactions(images=0, graphics=0, text=0)
+        for origin, text, font, size, color in inserts:
+            if font == CJK_FONT:
+                _use_font(page)
+            page.insert_text(origin, text, fontsize=size, fontname=font, color=color)
+    return set(by_page)
+
+
+def apply_items(input_path: str, output_path: str, items: Sequence[Dict[str, Any]], replacements=(), *, annotations=(), delete_annotations=(), author="") -> Dict[str, Any]:
     """把前端放好的内容写进 PDF。每项：type、page（从 0 开始，-1 表示每一页）、x/y/w/h 比例坐标，
     text：text / size / color / align；image：data（data URL）；rect：color / width；
     highlight：color；whiteout：无；line：color / width（从框的左上画到右下）"""
-    if not items:
+    if not items and not replacements and not annotations and not delete_annotations:
         raise EditError("还没有在页面上添加任何内容。")
     doc = _open(input_path)
     try:
         images: Dict[str, bytes] = {}
-        placed = 0
-        pages_touched = set()
+        placed = len(replacements)
+        pages_touched = _replace_text(doc, replacements)
         for it in items:
             kind = it.get("type")
             if kind not in ITEM_TYPES:
@@ -559,9 +663,12 @@ def apply_items(input_path: str, output_path: str, items: Sequence[Dict[str, Any
                     page.draw_line(a, b, color=_color(it.get("color"), (0.85, 0.1, 0.1)), width=float(it.get("width") or 1.5), overlay=True)
                 placed += 1
                 pages_touched.add(i)
+        added, removed, annotated_pages = _apply_annotations(doc, annotations, delete_annotations, author)
+        placed += added + removed
+        pages_touched.update(annotated_pages)
         if not placed:
             raise EditError("添加的内容都是空的。")
-        _save(doc, output_path, subset=any(it.get("type") == "text" for it in items))
+        _save(doc, output_path, subset=bool(replacements) or any(it.get("type") == "text" for it in items))
         return {"output_path": output_path, "item_count": placed, "page_count": len(pages_touched)}
     finally:
         doc.close()
@@ -699,56 +806,61 @@ def annotate(
     每项可带 comment（批注内容）和 color；delete 是要删除的已有批注 [{page, xref}]"""
     if not items and not delete:
         raise EditError("还没有添加或删除任何批注。")
-    author = (author or "").strip()[:60]
-    doc = _open(input_path)
-    try:
-        removed = 0
-        for d in delete:
-            idx = int(d.get("page", -1))
-            if not 0 <= idx < len(doc):
-                raise EditError("批注的页码超出范围。")
-            page = doc[idx]
-            annot = page.load_annot(int(d.get("xref", 0)))
-            if annot is not None:
-                page.delete_annot(annot)
-                removed += 1
-        added = 0
-        for it in items:
-            kind = it.get("type")
-            if kind not in ANNOT_KINDS:
-                raise EditError("不支持的批注类型。")
-            idx = int(it.get("page", 0))
-            if not 0 <= idx < len(doc):
-                raise EditError("批注的页码超出范围。")
-            page = doc[idx]
-            comment = str(it.get("comment") or "").strip()[:4000]
-            color = _color(it.get("color"), ANNOT_COLORS[kind])
-            if kind == "note":
-                vis = _visible_rect(page, it)
-                annot = page.add_text_annot(vis.tl * page.derotation_matrix, comment or " ", icon="Comment")
-            else:
-                rect = _page_rect(page, it)
-                if rect.is_empty:
-                    continue
-                if kind == "box":
-                    annot = page.add_rect_annot(rect)
-                    annot.set_border(width=1.5)
-                else:
-                    quads = _words_in(page, rect) or [rect]
-                    add = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot, "so": page.add_strikeout_annot}[kind]
-                    annot = add(quads)
-            annot.set_colors(stroke=color)
-            if kind == "hl":
-                annot.set_opacity(0.6)
-            annot.set_info(content=comment, title=author)
-            annot.update()
-            added += 1
+    with _open(input_path) as doc:
+        added, removed, _ = _apply_annotations(doc, items, delete, author)
         if not added and not removed:
             raise EditError("添加的批注都是空的。")
         _save(doc, output_path)
         return {"output_path": output_path, "added": added, "removed": removed}
-    finally:
-        doc.close()
+
+
+def _apply_annotations(doc, items, delete, author):
+    author = (author or "").strip()[:60]
+    touched = set()
+    removed = 0
+    for d in delete:
+        idx = int(d.get("page", -1))
+        if not 0 <= idx < len(doc):
+            raise EditError("批注的页码超出范围。")
+        page = doc[idx]
+        annot = page.load_annot(int(d.get("xref", 0)))
+        if annot is not None:
+            page.delete_annot(annot)
+            removed += 1
+            touched.add(idx)
+    added = 0
+    for it in items:
+        kind = it.get("type")
+        if kind not in ANNOT_KINDS:
+            raise EditError("不支持的批注类型。")
+        idx = int(it.get("page", 0))
+        if not 0 <= idx < len(doc):
+            raise EditError("批注的页码超出范围。")
+        page = doc[idx]
+        comment = str(it.get("comment") or "").strip()[:4000]
+        color = _color(it.get("color"), ANNOT_COLORS[kind])
+        if kind == "note":
+            vis = _visible_rect(page, it)
+            annot = page.add_text_annot(vis.tl * page.derotation_matrix, comment or " ", icon="Comment")
+        else:
+            rect = _page_rect(page, it)
+            if rect.is_empty:
+                continue
+            if kind == "box":
+                annot = page.add_rect_annot(rect)
+                annot.set_border(width=1.5)
+            else:
+                quads = [rect] if it.get("exact_selection") is True else (_words_in(page, rect) or [rect])
+                add = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot, "so": page.add_strikeout_annot}[kind]
+                annot = add(quads)
+        annot.set_colors(stroke=color)
+        if kind == "hl":
+            annot.set_opacity(0.6)
+        annot.set_info(content=comment, title=author)
+        annot.update()
+        added += 1
+        touched.add(idx)
+    return added, removed, touched
 
 
 def _session_dir(token: str) -> Path:

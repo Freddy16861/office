@@ -14,7 +14,7 @@ import { docFile, openOutput } from '../docs.js';
 import { fieldHtml, collectFields } from './tool.js';
 import { toolHref } from './home.js';
 import { openWatermarkDialog } from './watermark.js';
-import { openPageEditDialog } from './pageedit.js';
+import { mountPageEditor } from './pageedit.js';
 import { t, tOr, text, onLanguageChange, applyTranslations } from '../i18n/index.js';
 import { TARGET_LANGS, replyLang } from './ai.js';
 
@@ -51,7 +51,6 @@ function ribbonFor(info) {
       { ...tool('edit-pdf'), icon: '✎', label: t('doc.btn.editPdf') },
       { ...tool('sign'), icon: '✍', label: t('doc.btn.sign') },
       { ...tool('stamp'), icon: '㊞', label: t('doc.btn.stamp') },
-      { ...tool('annotate'), icon: '✐', label: t('doc.btn.annotate') },
       { ...tool('header-footer'), icon: '☰', label: t('doc.btn.headerFooter') },
       { ...tool('page-numbers'), icon: '#', label: t('doc.btn.pageNumbers') },
       { ...tool('form-fill'), icon: '☑', label: t('doc.btn.formFill') },
@@ -133,6 +132,8 @@ export function renderDoc(view, id) {
   let anchor = null;
   let current = 1;
   let zoom = 'fit';
+  let thumbsOpen;
+  let inlineEditor;
   let panel = null; // { type: 'tool' | 'text' | 'ai' | 'results', tool }
   const results = []; // 本次打开期间的处理结果
   // 切换语言会重绘面板：文字和 AI 回答缓存下来，不必重新识别 / 重新问
@@ -168,6 +169,7 @@ export function renderDoc(view, id) {
             <small id="doc-meta"></small>
           </div>
           <div class="doc-top-actions">
+            <button type="button" class="quiet-button small" id="focus-doc" data-i18n="doc.focus" aria-pressed="false">⛶</button>
             <button class="quiet-button small" id="undo-btn">↶<span data-i18n="doc.undo"></span></button>
             <button class="quiet-button small" id="redo-btn">↷<span data-i18n="doc.redo"></span></button>
             <a class="dock-primary small" id="save-btn" href="#" download>${t('common.download')}</a>
@@ -177,6 +179,7 @@ export function renderDoc(view, id) {
           <div class="ribbon-tabs" role="tablist" id="ribbon-tabs"></div>
           <div class="ribbon-items" id="ribbon-items"></div>
           <div class="ribbon-target" id="ribbon-target"></div>
+          <section class="doc-inline-edit" id="doc-inline-edit" hidden></section>
         </nav>
         <div id="doc-banner"></div>
         <div class="doc-body">
@@ -185,12 +188,13 @@ export function renderDoc(view, id) {
           <aside class="doc-panel" id="doc-panel" hidden></aside>
         </div>
         <footer class="doc-status">
-          <span id="status-page"></span>
+          <span class="doc-page-status"><button type="button" class="text-button" id="toggle-thumbs" aria-controls="doc-thumbs" data-i18n="doc.thumbs"></button><span id="status-page"></span></span>
           <span class="doc-zoom">
             <button class="text-button" data-zoom="out" data-i18n-aria="doc.zoomOut">−</button>
             <span id="zoom-label">${t('doc.fitWidth')}</span>
             <button class="text-button" data-zoom="in" data-i18n-aria="doc.zoomIn">＋</button>
             <button class="text-button" data-zoom="fit" data-i18n="doc.fitWidth"></button>
+            <button class="text-button" data-zoom="page" data-i18n="doc.fitPage"></button>
           </span>
         </footer>
         <input type="file" id="insert-input" accept=".pdf,.png,.jpg,.jpeg,.bmp,.webp,.tif,.tiff" hidden>
@@ -198,6 +202,28 @@ export function renderDoc(view, id) {
     root = view.querySelector('.doc-shell');
     applyTranslations(root);
 
+    const focusButton = $('#focus-doc', root);
+    focusButton.hidden = !document.fullscreenEnabled;
+    focusButton.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement === root) await document.exitFullscreen();
+        else await root.requestFullscreen();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+    root.addEventListener('fullscreenchange', () => {
+      const focused = document.fullscreenElement === root;
+      focusButton.setAttribute('aria-pressed', focused);
+      focusButton.dataset.i18n = focused ? 'doc.exitFocus' : 'doc.focus';
+      focusButton.textContent = t(focusButton.dataset.i18n);
+      layoutPages();
+    });
+    $('#toggle-thumbs', root).addEventListener('click', () => {
+      thumbsOpen = $('#doc-thumbs', root).hidden;
+      renderThumbs();
+      layoutPages();
+    });
     $('#undo-btn', root).addEventListener('click', () => history_('undo'));
     $('#redo-btn', root).addEventListener('click', () => history_('redo'));
     $('#ribbon-tabs', root).addEventListener('click', (e) => {
@@ -216,8 +242,8 @@ export function renderDoc(view, id) {
     $('.doc-zoom', root).addEventListener('click', (e) => {
       const b = e.target.closest('[data-zoom]');
       if (!b) return;
-      const cur = zoom === 'fit' ? fitScale() : zoom;
-      if (b.dataset.zoom === 'fit') zoom = 'fit';
+      const cur = zoomScale();
+      if (b.dataset.zoom === 'fit' || b.dataset.zoom === 'page') zoom = b.dataset.zoom;
       else zoom = Math.min(4, Math.max(0.25, Math.round((cur * (b.dataset.zoom === 'in' ? 1.25 : 0.8)) * 100) / 100));
       layoutPages();
     });
@@ -269,7 +295,7 @@ export function renderDoc(view, id) {
     $('#ribbon-items', root).innerHTML = tab.items.map((it) => {
       if (it.sep) return '<span class="ribbon-sep" aria-hidden="true"></span>';
       const t = it.tool ? TOOL_MAP[it.tool] : null;
-      const off = busy || info.encrypted || (t && t.requires && caps && !caps[t.requires]);
+      const off = busy || root.classList.contains('is-editing-inline') || info.encrypted || (t && t.requires && caps && !caps[t.requires]);
       const title = t ? t.desc : it.label;
       return html`<button type="button" class="ribbon-btn" data-office-action="${it.act || it.tool || ''}" data-item="${n++}" ${off ? 'disabled' : ''} title="${escapeHtml(title)}">
         <span class="ribbon-icon" aria-hidden="true">${it.icon}</span><span>${it.label}</span></button>`;
@@ -321,7 +347,10 @@ export function renderDoc(view, id) {
   function renderThumbs() {
     const el = $('#doc-thumbs', root);
     const hasPages = info.page_count > 0;
-    el.hidden = !hasPages || info.page_count < 2 && info.kind !== 'pdf';
+    el.hidden = !hasPages || !(thumbsOpen ?? (info.page_count > 1 && !matchMedia('(max-width: 760px)').matches));
+    const toggle = $('#toggle-thumbs', root);
+    toggle.hidden = !hasPages;
+    toggle.setAttribute('aria-expanded', !el.hidden);
     if (el.hidden) return;
     el.innerHTML = info.pages.map((p, i) => html`
       <button type="button" class="doc-thumb" data-page="${i + 1}" ${info.editable_pages ? 'draggable="true"' : ''} aria-label="${t('common.pageN', { n: i + 1 })}">
@@ -428,6 +457,16 @@ export function renderDoc(view, id) {
     return Math.min(avail / maxW, info.kind === 'image' ? 1 : 1.6);
   }
 
+  function zoomScale() {
+    if (zoom === 'fit') return fitScale();
+    if (zoom !== 'page') return zoom;
+    const canvas = $('#doc-canvas', root);
+    const style = getComputedStyle(canvas);
+    const height = canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const tallest = Math.max(...info.pages.map((page) => page.h)) * unit();
+    return Math.min(fitScale(), Math.max(1, height) / tallest);
+  }
+
   function renderPages() {
     const canvas = $('#doc-canvas', root);
     if (!info.page_count) {
@@ -455,13 +494,18 @@ export function renderDoc(view, id) {
       </div>`).join('');
     layoutPages();
     syncSelection();
-    requestAnimationFrame(() => scrollToPage(current, false));
+    if (!root.classList.contains('is-editing-inline')) requestAnimationFrame(() => scrollToPage(current, false));
   }
 
   function layoutPages() {
     if (disposed || !info || !info.page_count) return;
-    const scale = zoom === 'fit' ? fitScale() : zoom;
-    $('#zoom-label', root).textContent = zoom === 'fit' ? `${t('doc.fitWidth')} · ${Math.round(scale * 100)}%` : `${Math.round(scale * 100)}%`;
+    const scale = zoomScale();
+    const fitLabel = zoom === 'page' ? t('doc.fitPage') : t('doc.fitWidth');
+    const percent = Math.round(scale * 100);
+    $('#zoom-label', root).textContent = typeof zoom === 'number' ? percent + '%' : fitLabel + ' · ' + percent + '%';
+    for (const button of $$('[data-zoom="fit"], [data-zoom="page"]', root)) {
+      button.setAttribute('aria-pressed', button.dataset.zoom === zoom);
+    }
     const dpr = window.devicePixelRatio || 1;
     $$('.doc-page', root).forEach((el, i) => {
       const w = info.pages[i].w * unit() * scale;
@@ -505,6 +549,7 @@ export function renderDoc(view, id) {
       });
     });
     canvas.addEventListener('click', (e) => {
+      if (root.classList.contains('is-editing-inline')) return;
       const act = e.target.closest('[data-page-act]');
       const page = e.target.closest('.doc-page');
       if (!page) return;
@@ -523,7 +568,7 @@ export function renderDoc(view, id) {
     canvas.addEventListener('wheel', (e) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      const cur = zoom === 'fit' ? fitScale() : zoom;
+      const cur = zoomScale();
       zoom = Math.min(4, Math.max(0.25, Math.round(cur * (e.deltaY < 0 ? 1.1 : 0.9) * 100) / 100));
       layoutPages();
     }, { passive: false });
@@ -724,15 +769,97 @@ export function renderDoc(view, id) {
   function openTool(tool) {
     if (tool.id === 'ai') return showPanel({ type: 'ai' });
     if (tool.custom === 'watermark') return openWatermark(tool);
-    if (tool.custom === 'pageedit') return openWatermark(tool, openPageEditDialog);
+    if (tool.custom === 'pageedit') return openInlineEditor(tool);
     if (tool.custom === 'form') return handOffTo(tool.id);
     showPanel({ type: 'tool', tool });
   }
 
-  async function openWatermark(tool, open = openWatermarkDialog) {
+  async function openInlineEditor(tool) {
+    const editor = $('#doc-inline-edit', root);
+    const ribbon = editor.parentElement;
+    if (busy || !editor.hidden) return;
+    editor.innerHTML = html`
+      <header class="doc-inline-actions">
+        <button type="button" class="quiet-button small" data-exit-edit data-i18n="doc.exitEdit"></button>
+        <button type="button" class="dock-primary small" data-save-edit data-i18n="pe.edit.run" disabled></button>
+      </header>
+      <div class="doc-inline-work" aria-busy="true"><p class="muted">${t('pe.opening')}</p></div>`;
+    const host = $('.doc-inline-work', editor);
+    const save = $('[data-save-edit]', editor);
+    const exit = $('[data-exit-edit]', editor);
+    const close = () => {
+      inlineEditor?.dispose();
+      inlineEditor = null;
+      editor.hidden = true;
+      editor.replaceChildren();
+      root.classList.remove('is-editing-inline');
+      ribbon.style.minHeight = '';
+      renderRibbon();
+      $('#doc-thumbs', root).inert = false;
+      layoutPages();
+      $(`[data-office-action="${tool.id}"]`, root)?.focus({ preventScroll: true });
+    };
+    applyTranslations(editor);
+    ribbon.style.minHeight = `${ribbon.offsetHeight}px`;
+    editor.hidden = false;
+    root.classList.add('is-editing-inline');
+    renderRibbon();
+    $('#doc-thumbs', root).inert = true;
+    exit.addEventListener('click', close);
+    exit.focus();
     try {
       const file = await docFile(info);
-      open({
+      if (disposed || !editor.contains(host)) return;
+      inlineEditor = mountPageEditor(host, {
+        file, tool, initialPage: current - 1,
+        inlinePage: (page, stage) => {
+          const target = $(`.doc-page[data-page="${page + 1}"]`, root);
+          if (!target) return;
+          const previous = stage.closest('.doc-page');
+          target.append(stage);
+          if (previous && previous !== target) scrollToPage(page + 1, false);
+        },
+        onChange: () => {
+          host.removeAttribute('aria-busy');
+          save.disabled = busy || !inlineEditor.canRun;
+        },
+      });
+    } catch (err) {
+      if (disposed || !editor.contains(host)) return;
+      close();
+      toast(err.message, 'error');
+    }
+    save.addEventListener('click', async () => {
+      if (!inlineEditor?.canRun || busy) return;
+      save.disabled = true;
+      exit.disabled = true;
+      host.inert = true;
+      const canvas = $('#doc-canvas', root);
+      const { scrollTop, scrollLeft } = canvas;
+      const stage = $('.doc-page > .pe-stage', root);
+      stage.inert = true;
+      const updated = await mutate(async () => {
+        const result = await inlineEditor.run();
+        return ApiClient.postJson(`/api/doc/${info.id}/apply`, { filename: result.filename, tool: tool.id });
+      });
+      if (disposed) return;
+      if (updated) {
+        close();
+        canvas.scrollTo({ top: scrollTop, left: scrollLeft });
+      }
+      else {
+        host.inert = false;
+        stage.inert = false;
+        save.disabled = false;
+        exit.disabled = false;
+      }
+    });
+  }
+
+  async function openWatermark(tool) {
+    try {
+      const file = await docFile(info);
+      openWatermarkDialog({
         file, tool,
         onResult: (res) => {
           addResult({ title: res.filename, info: () => tool.info(res), filename: res.filename, tool });
@@ -899,7 +1026,7 @@ export function renderDoc(view, id) {
   /* ---------- 键盘 ---------- */
   function onKey(e) {
     const t = e.target;
-    if (!info || (t && t.closest && t.closest('input,textarea,select,[contenteditable]'))) return;
+    if (!info || root.classList.contains('is-editing-inline') || (t && t.closest && t.closest('input,textarea,select,[contenteditable]'))) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); if (info.can_undo) history_('undo'); }
     else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); if (info.can_redo) history_('redo'); }
@@ -917,7 +1044,7 @@ export function renderDoc(view, id) {
   }
   document.addEventListener('keydown', onKey);
 
-  const onResize = () => { if (zoom === 'fit') layoutPages(); };
+  const onResize = () => { if (typeof zoom !== 'number') layoutPages(); };
   window.addEventListener('resize', onResize);
   const onCaps = () => { if (info) { renderRibbon(); if (panel && panel.type === 'ai') renderPanel(); } };
   window.addEventListener('capabilities', onCaps);
@@ -925,11 +1052,16 @@ export function renderDoc(view, id) {
   const offLang = onLanguageChange(() => {
     if (!info) return;
     tabs = ribbonFor(info);
-    renderAll();
+    if (root.classList.contains('is-editing-inline')) {
+      renderHeader();
+      renderRibbon();
+      applyTranslations(root);
+    } else renderAll();
   });
 
   return () => {
     disposed = true;
+    inlineEditor?.dispose();
     view.classList.remove('is-doc');
     document.title = 'Froffice';
     document.removeEventListener('keydown', onKey);

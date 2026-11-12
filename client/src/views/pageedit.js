@@ -15,13 +15,14 @@ import { renderWatermarkTool, openWatermarkDialog } from './watermark.js';
 
 const API = '/api/pdf/edit';
 const MIN = 0.008; // boxes smaller than 0.8% of the page count as a click
-const MODE_OF = { crop: 'crop', redact: 'redact', sign: 'sign', 'edit-pdf': 'edit', stamp: 'stamp', annotate: 'annotate' };
+const MODE_OF = { crop: 'crop', redact: 'redact', sign: 'sign', 'edit-pdf': 'edit', stamp: 'stamp' };
 const ANNOT_TOOLS = [['hl', '▆'], ['ul', 'U'], ['so', 'S'], ['box', '▭'], ['note', '✎']];
 const ANNOT_KINDS = ANNOT_TOOLS.map(([id]) => id);
+const TEXT_MARKUP = ['hl', 'ul', 'so'];
 const STAMP_MM = 40; // 常见公章直径
 const AUTHOR_KEY = 'froffice.annotAuthor';
 const EDIT_TOOLS = [
-  ['text', 'T'], ['image', '▧'], ['rect', '▭'], ['highlight', '▆'], ['whiteout', '◻'], ['line', '╲'],
+  ['text', 'T'], ['image', '▧'], ['rect', '▭'], ['whiteout', '◻'], ['line', '╲'],
 ];
 const PATTERNS = ['id_card', 'phone', 'email', 'bank_card'];
 const SIZES = [8, 10, 12, 14, 16, 18, 24, 32, 48];
@@ -176,14 +177,17 @@ function today() {
 }
 
 /** Workspace. The interface matches mountWatermark: { canRun, run, dispose } */
-export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
+export function mountPageEditor(host, { file, tool, initialPage = 0, inlinePage, onChange = () => {} }) {
   const mode = MODE_OF[tool.id];
   let data = null; // { token, page_count, pages: [{ w, h }] }
-  let page = 0;
+  let page = initialPage;
+  let stage;
+  const nativeEdits = new Map();
+  let nativeSelection;
   let disposed = false;
   let items = [];
   let selected = null;
-  let active = mode === 'crop' ? 'crop' : mode === 'redact' ? 'redact' : mode === 'annotate' ? 'hl' : null;
+  let active = mode === 'crop' ? 'crop' : mode === 'redact' ? 'redact' : null;
   let pendingImage = null; // edit: the image chosen and waiting to be placed
   const signatures = []; // sign: [{ data, w, h }]
   let sigIndex = -1;
@@ -208,7 +212,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     data = res;
     render();
     onChange();
-    if (mode === 'annotate') loadExisting();
+    if (mode === 'edit') loadExisting();
   }).catch((err) => {
     if (disposed) return;
     host.innerHTML = `<p class="error-card">${escapeHtml(err.message)}</p>`;
@@ -221,7 +225,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
       ${toolbarHtml()}
       <div class="wm-workspace">
         <div class="wm-stage-col">
-          <div class="wm-pager">
+          <div class="wm-pager" ${inlinePage && data.page_count === 1 ? 'hidden' : ''}>
             <button type="button" class="icon-button" data-page-step="-1" aria-label="${t('wm.prev')}">‹</button>
             <span id="pe-page-label"></span>
             <button type="button" class="icon-button" data-page-step="1" aria-label="${t('wm.next')}">›</button>
@@ -231,24 +235,38 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
           </div></div>
           <p class="muted" id="pe-hint"></p>
         </div>
-        <div class="wm-list-col" id="pe-side"></div>
+        <div class="wm-list-col" id="pe-side"${inlinePage ? ' popover' : ''}></div>
       </div>
+      ${inlinePage ? html`<button type="button" class="quiet-button small" id="pe-options" popovertarget="pe-side">${tool.name} · ${t('doc.editOptions')}</button>` : ''}
     </div>`;
+    host.onmousedown = (event) => {
+      const tool = event.target.closest('[data-tool]');
+      if (tool && TEXT_MARKUP.includes(tool.dataset.tool) && nativeSelection) event.preventDefault();
+    };
     host.onclick = onClick;
     host.onchange = onInput;
     host.oninput = onInput;
+    stage = $('#pe-stage', host);
+    if (inlinePage) stage.addEventListener('click', onClick);
     bindStage();
     renderSide();
     showPage();
+    if (inlinePage) {
+      const options = $('#pe-options', host);
+      const side = $('#pe-side', host);
+      const positionOptions = () => {
+        const { bottom } = options.getBoundingClientRect();
+        side.style.top = `${bottom + 8}px`;
+      };
+      options.addEventListener('click', positionOptions);
+      if (['sign', 'stamp', 'crop', 'redact'].includes(mode)) {
+        positionOptions();
+        side.showPopover();
+      }
+    }
   }
 
   function toolbarHtml() {
-    if (mode === 'annotate') {
-      return html`<div class="pe-toolbar" role="toolbar" aria-label="${tool.name}">
-        ${ANNOT_TOOLS.map(([id, icon]) => html`<button type="button" class="pe-tool" data-tool="${id}" aria-pressed="false" title="${t(`pe.annot.${id}.hint`)}">
-          <span aria-hidden="true" class="pe-ico-${id}">${icon}</span>${t(`pe.annot.${id}`)}</button>`).join('')}
-      </div>`;
-    }
     if (mode !== 'edit') return '';
     return html`<div class="pe-toolbar" role="toolbar" aria-label="${tool.name}">
       ${EDIT_TOOLS.map(([id, icon]) => html`<button type="button" class="pe-tool" data-tool="${id}" aria-pressed="false" title="${t(`pe.tool.${id}.hint`)}">
@@ -257,6 +275,9 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
       <label class="pe-mini">${t('pe.fontSize')}<select data-style="size">${SIZES.map((n) => `<option value="${n}" ${n === style.size ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="pe-mini">${t('pe.textColor')}<input type="color" data-style="color" value="${style.color}"></label>
       <label class="pe-mini">${t('pe.shapeColor')}<input type="color" data-style="shape" value="${style.shape}"></label>
+      <span class="pe-tool-sep" aria-hidden="true"></span>
+      ${ANNOT_TOOLS.map(([id, icon]) => html`<button type="button" class="pe-tool" data-tool="${id}" aria-pressed="false" title="${t(`pe.annot.${id}.hint`)}">
+        <span aria-hidden="true" class="pe-ico-${id}">${icon}</span>${t(`pe.annot.${id}`)}</button>`).join('')}
       <input type="file" accept="image/png,image/jpeg,image/webp,image/bmp" id="pe-image-file" hidden>
     </div>`;
   }
@@ -301,10 +322,12 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
         ${data.page_count < 2 ? html`<p class="muted">${t('pe.stamp.seamOnePage')}</p>` : ''}
         ${selectedHtml()}
         <p class="info-card warn">${t('pe.stamp.warn')}</p>`;
-    } else if (mode === 'annotate') {
-      side.innerHTML = html`<label class="pe-row pe-author">${t('pe.annot.author')}<input type="text" id="pe-author" maxlength="60" value="${escapeHtml(author)}" placeholder="${t('pe.annot.authorPlaceholder')}"></label>
+    } else if (mode === 'edit') {
+      side.innerHTML = html`<h4 class="wm-heading">${t('pe.edit.heading', { n: items.length })}</h4>
+        ${items.length ? html`<button type="button" class="text-button" data-clear-all>${t('pe.clearAll')}</button>` : ''}
+        <label class="pe-row pe-author">${t('pe.annot.author')}<input type="text" id="pe-author" maxlength="60" value="${escapeHtml(author)}" placeholder="${t('pe.annot.authorPlaceholder')}"></label>
         ${selectedHtml()}
-        <h4 class="wm-heading pe-gap">${t('pe.annot.added', { n: items.length })}</h4>
+        <h4 class="wm-heading pe-gap">${t('pe.annot.added', { n: items.filter((item) => ANNOT_KINDS.includes(item.type)).length })}</h4>
         <h4 class="wm-heading">${t('pe.annot.existing', { n: existing.length })}</h4>
         ${existing.length ? html`<ul class="wm-list pe-existing-list">${existing.map((a) => html`<li><label class="wm-item">
           <input type="checkbox" data-del-annot="${a.xref}" ${deleted.has(a.xref) ? 'checked' : ''}>
@@ -324,18 +347,13 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
           <p class="muted">${t('pe.sign.placeHint')}</p>` : html`<p class="muted">${t('pe.sign.none')}</p>`}
         <button type="button" class="quiet-button small" data-add-date>📅 ${t('pe.sign.addDate')}</button>
         ${selectedHtml()}`;
-    } else {
-      side.innerHTML = html`<h4 class="wm-heading">${t('pe.edit.heading', { n: items.length })}</h4>
-        <p class="muted">${t('pe.edit.hint')}</p>
-        ${selectedHtml()}
-        ${items.length ? html`<button type="button" class="text-button" data-clear-all>${t('pe.clearAll')}</button>` : ''}`;
     }
   }
 
   function selectedHtml() {
     const it = items.find((x) => x.id === selected);
     if (!it) return '';
-    if (mode === 'annotate') {
+    if (ANNOT_KINDS.includes(it.type)) {
       return html`<div class="pe-selected pe-selected-col">
         <strong>${t(`pe.annot.${it.type}`)}</strong>
         <textarea id="pe-comment" class="pe-terms" rows="3" placeholder="${t(it.type === 'note' ? 'pe.annot.notePlaceholder' : 'pe.annot.commentPlaceholder')}">${escapeHtml(it.comment || '')}</textarea>
@@ -354,7 +372,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     if (mode === 'redact') return t('pe.hint.redact');
     if (mode === 'sign') return sigIndex >= 0 ? t('pe.hint.sign') : t('pe.hint.signNone');
     if (mode === 'stamp') return stampIndex >= 0 ? t('pe.hint.stamp') : t('pe.hint.stampNone');
-    if (mode === 'annotate') return active ? t(`pe.annot.${active}.hint`) : t('pe.hint.pickTool');
+    if (ANNOT_KINDS.includes(active)) return t(`pe.annot.${active}.hint`);
     if (active === 'image' && !pendingImage) return t('pe.hint.imagePick');
     return active ? t(`pe.hint.${active}`) : t('pe.hint.pickTool');
   }
@@ -364,6 +382,13 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     $('#pe-page-label', host).textContent = t('wm.pageOf', { i: page + 1, n: data.page_count });
     host.querySelector('[data-page-step="-1"]').disabled = page === 0;
     host.querySelector('[data-page-step="1"]').disabled = page >= data.page_count - 1;
+    if (inlinePage) {
+      inlinePage(page, stage);
+      if (mode === 'edit') loadNativeText();
+      renderItems();
+      syncToolbar();
+      return;
+    }
     const img = $('#pe-page', host);
     img.alt = t('common.pageN', { n: page + 1 });
     img.onload = () => renderItems();
@@ -371,6 +396,76 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     img.src = officeUrl(`${API}/${data.token}/page/${page}?width=1200`);
     renderItems();
     syncToolbar();
+  }
+
+  async function loadNativeText() {
+    $('.pe-native-layer', stage)?.remove();
+    nativeSelection = null;
+    const index = page;
+    let spans;
+    try {
+      ({ spans } = await ApiClient.request(`${API}/${data.token}/text/${index}`));
+    } catch (err) {
+      if (!disposed && page === index) toast(err.message, 'error');
+      return;
+    }
+    if (disposed || page !== index || !spans.length) return;
+    if (TEXT_MARKUP.includes(active)) active = null;
+
+    const { w, h } = data.pages[index];
+    const layer = document.createElement('div');
+    layer.className = 'pe-native-layer';
+    layer.inert = active !== null;
+    for (const span of spans) {
+      const [x0, y0, x1, y1] = span.bbox;
+      const key = `${index}:${span.id}`;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 2000;
+      input.spellcheck = false;
+      input.setAttribute('aria-label', span.text);
+      input.value = nativeEdits.get(key)?.text ?? span.text;
+      input.classList.toggle('changed', nativeEdits.has(key));
+      Object.assign(input.style, {
+        left: `${x0 / w * 100}%`, top: `${y0 / h * 100}%`,
+        width: `${(x1 - x0) / w * 100}%`, height: `${(y1 - y0) / h * 100}%`,
+        fontSize: `${span.size / w * 100}cqw`,
+      });
+      input.addEventListener('focus', () => { nativeSelection = { input, span }; });
+      input.addEventListener('input', () => {
+        if (input.value === span.text) nativeEdits.delete(key);
+        else nativeEdits.set(key, { page: index, span: span.id, text: input.value });
+        input.classList.toggle('changed', nativeEdits.has(key));
+        onChange();
+      });
+      layer.append(input);
+    }
+    $('.pe-native-layer', stage)?.remove();
+    stage.prepend(layer);
+    syncToolbar();
+  }
+
+  function markSelectedText(kind) {
+    const { input, span } = nativeSelection || {};
+    if (!input || input.selectionStart === input.selectionEnd) {
+      toast(t('pe.annot.selectText'), 'info');
+      return;
+    }
+    if (input.value !== span.text) {
+      toast(t('pe.annot.saveTextFirst'), 'info');
+      return;
+    }
+    const start = Array.from(input.value.slice(0, input.selectionStart)).length;
+    const end = Array.from(input.value.slice(0, input.selectionEnd)).length;
+    const boxes = span.glyphs.slice(start, end).filter(([x0, y0, x1, y1]) => x1 > x0 && y1 > y0);
+    if (!boxes.length) return;
+    const x = Math.min(...boxes.map((b) => b[0]));
+    const y = Math.min(...boxes.map((b) => b[1]));
+    const right = Math.max(...boxes.map((b) => b[2]));
+    const bottom = Math.max(...boxes.map((b) => b[3]));
+    const { w, h } = data.pages[page];
+    create(kind, { x: x / w, y: y / h, w: (right - x) / w, h: (bottom - y) / h, exact_selection: true });
+    input.setSelectionRange(input.selectionEnd, input.selectionEnd);
   }
 
   function syncToolbar() {
@@ -381,8 +476,12 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     });
     const h = $('#pe-hint', host);
     if (h) h.textContent = hint();
-    const stage = $('#pe-stage', host);
-    if (stage) stage.classList.toggle('placing', !!placingKind());
+    if (stage) {
+      stage.classList.toggle('placing', !!placingKind());
+      stage.classList.toggle('pe-editing-overlay', active !== null);
+      const layer = $('.pe-native-layer', stage);
+      if (layer) layer.inert = active !== null;
+    }
   }
 
   function onPage(it) {
@@ -393,7 +492,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
   /** Font size in pt → pixel size on the preview */
   function ptScale() {
     const img = $('#pe-page', host);
-    const w = img && img.clientWidth;
+    const w = inlinePage ? stage.clientWidth : img?.clientWidth;
     return w ? w / data.pages[page].w : 1;
   }
 
@@ -409,11 +508,11 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
   }
 
   function renderItems() {
-    const box = $('#pe-items', host);
+    const box = $('#pe-items', stage);
     if (!box) return;
     if (mode === 'crop' && crop.auto) { box.innerHTML = ''; return; }
     const extras = [];
-    if (mode === 'annotate') {
+    if (mode === 'edit') {
       existing.filter((a) => a.page === page).forEach((a) => extras.push(html`<div class="pe-existing ${deleted.has(a.xref) ? 'gone' : ''}" data-existing="${a.xref}"
         style="left:${a.x * 100}%;top:${a.y * 100}%;width:${Math.max(a.w, 0.01) * 100}%;height:${Math.max(a.h, 0.01) * 100}%" title="${escapeHtml(a.content || '')}"></div>`));
     }
@@ -431,7 +530,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
         background-image:url('${st.data}');background-size:${n * 100}% 100%;background-position:${n > 1 ? part / (n - 1) * 100 : 0}% 0"></div>`);
     }
     box.innerHTML = extras.join('') + items.filter(onPage).map((it) => {
-      const extra = it.type === 'rect' ? `border-color:${it.color}` : it.type === 'highlight' ? `background:${it.color}59` : '';
+      const extra = it.type === 'rect' ? `border-color:${it.color}` : '';
       return html`<div class="pe-item pe-k-${it.type} ${it.id === selected ? 'selected' : ''} ${it.auto ? 'auto' : ''}" data-id="${it.id}"
         style="left:${it.x * 100}%;top:${it.y * 100}%;width:${Math.max(it.w, 0.002) * 100}%;height:${Math.max(it.h, 0.002) * 100}%;${extra}"
         title="${escapeHtml(it.match || '')}">
@@ -519,7 +618,6 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     const it = { id: newId(), type: kind, page, ...box };
     if (kind === 'text') Object.assign(it, { text: '', size: style.size, color: style.color, fresh: true });
     if (kind === 'rect' || kind === 'line') it.color = style.shape;
-    if (kind === 'highlight') it.color = '#ffeb3b';
     if (kind === 'signature') Object.assign(it, { data: signatures[sigIndex].data });
     if (kind === 'stamp') Object.assign(it, { data: stamps[stampIndex].data });
     if (ANNOT_KINDS.includes(kind)) Object.assign(it, { comment: '', fresh: kind === 'note' });
@@ -534,14 +632,17 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     }
     items.push(it);
     selected = ['crop', 'redact'].includes(kind) ? null : it.id;
-    if (kind === 'note') setTimeout(() => { const c = $('#pe-comment', host); if (c) c.focus(); }, 0);
+    if (kind === 'note') setTimeout(() => {
+      const side = $('#pe-side', host);
+      if (inlinePage && side && !side.matches(':popover-open')) $('#pe-options', host).click();
+      $('#pe-comment', host)?.focus();
+    }, 0);
     if (kind === 'text') active = null;
     changed();
   }
 
   /* ---------- pointer: draw / move / resize ---------- */
   function bindStage() {
-    const stage = $('#pe-stage', host);
     const point = (e) => {
       const r = stage.getBoundingClientRect();
       return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
@@ -549,7 +650,8 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     let drag = null; // { kind: 'draw' | 'move' | 'resize', start, item, orig, draft }
 
     stage.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('.pe-del')) return;
+      if (e.button !== 0 || e.target.closest('.pe-del, .pe-native-layer')) return;
+      nativeSelection = null;
       const handle = e.target.closest('[data-resize]');
       const el = e.target.closest('.pe-item');
       const start = point(e);
@@ -597,7 +699,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
         it.w = Math.min(Math.max(it.type === 'line' ? 0.002 : MIN, o.w + dx), 1 - o.x);
         it.h = Math.min(Math.max(it.type === 'line' ? 0 : MIN, o.h + dy), 1 - o.y);
       }
-      const el = host.querySelector(`.pe-item[data-id="${it.id}"]`);
+      const el = stage.querySelector(`.pe-item[data-id="${it.id}"]`);
       if (el) Object.assign(el.style, { left: `${it.x * 100}%`, top: `${it.y * 100}%`, width: `${Math.max(it.w, 0.002) * 100}%`, height: `${Math.max(it.h, 0.002) * 100}%` });
     });
 
@@ -614,7 +716,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
           // lines run from top-left to bottom-right of the box; a near-flat drag is drawn horizontal
           if (box.h < MIN) box.h = 0;
         } else if (clicked) {
-          if (['crop', 'redact', 'rect', 'highlight', 'whiteout', 'hl', 'ul', 'so', 'box'].includes(d.type)) return; // these must be drawn
+          if (['crop', 'redact', 'rect', 'whiteout', 'hl', 'ul', 'so', 'box'].includes(d.type)) return; // these must be drawn
           box = defaultBox(d.type, d.start);
         } else if (box.w < MIN || box.h < MIN) {
           return;
@@ -629,6 +731,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     stage.addEventListener('pointercancel', () => { if (drag && drag.draft) drag.draft.remove(); drag = null; });
 
     stage.addEventListener('keydown', (e) => {
+      if (e.target.closest('.pe-native-layer')) return;
       if (!selected || e.target.closest('.pe-text')) {
         if (e.key === 'Escape' && e.target.closest('.pe-text')) { e.target.blur(); selected = null; renderItems(); renderSide(); }
         return;
@@ -668,6 +771,11 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
     const tl = e.target.closest('[data-tool]');
     if (tl) {
       const id = tl.dataset.tool;
+      if (TEXT_MARKUP.includes(id) && $('.pe-native-layer', stage)) {
+        markSelectedText(id);
+        return;
+      }
+      nativeSelection = null;
       active = active === id ? null : id;
       if (active === 'image') {
         pendingImage = null;
@@ -838,8 +946,7 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
       if (!data) return false;
       if (mode === 'crop') return crop.auto || items.length > 0;
       if (mode === 'stamp') return items.length > 0 || (seam.on && stampIndex >= 0);
-      if (mode === 'annotate') return items.length > 0 || deleted.size > 0;
-      return payloadItems().length > 0;
+      return nativeEdits.size > 0 || deleted.size > 0 || payloadItems().length > 0;
     },
     run() {
       if (mode === 'crop') {
@@ -850,19 +957,22 @@ export function mountPageEditor(host, { file, tool, onChange = () => {} }) {
       if (mode === 'redact') {
         return ApiClient.postJson(`${API}/redact`, { token: data.token, boxes: payloadItems().map(({ page: p, x, y, w, h }) => ({ page: p, x, y, w, h })) });
       }
-      if (mode === 'annotate') {
-        const list = items.map(({ type, page: p, x, y, w, h, comment }) => ({ type, page: p, x, y, w, h, comment }));
-        const del = existing.filter((a) => deleted.has(a.xref)).map((a) => ({ page: a.page, xref: a.xref }));
-        return ApiClient.postJson(`${API}/annotate`, { token: data.token, items: list, delete: del, author: author.trim() });
-      }
-      const list = payloadItems().map((it) => (['signature', 'stamp'].includes(it.type) ? { ...it, type: 'image' } : it));
+      const list = payloadItems().filter((it) => !ANNOT_KINDS.includes(it.type))
+        .map((it) => (['signature', 'stamp'].includes(it.type) ? { ...it, type: 'image' } : it));
       if (mode === 'stamp' && seam.on && stampIndex >= 0) {
         list.push({ type: 'seam', page: -1, x: 0, y: seam.y, w: 0, h: 0, data: stamps[stampIndex].data, size_mm: seam.size, side: seam.side });
       }
-      return ApiClient.postJson(`${API}/apply`, { token: data.token, items: list, label: mode });
+      return ApiClient.postJson(`${API}/apply`, {
+        token: data.token, items: list, label: mode, replacements: [...nativeEdits.values()],
+        annotations: payloadItems().filter((it) => ANNOT_KINDS.includes(it.type)),
+        delete_annotations: existing.filter((a) => deleted.has(a.xref)).map(({ page, xref }) => ({ page, xref })),
+        author: author.trim(),
+      });
     },
     dispose() {
       disposed = true;
+      stage?.remove();
+      host.onmousedown = null;
       host.onclick = null;
       host.onchange = null;
       host.oninput = null;
