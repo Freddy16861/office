@@ -205,9 +205,13 @@ export function mountPageEditor(host, { file, tool, initialPage = 0, inlinePage,
   try { author = localStorage.getItem(AUTHOR_KEY) || ''; } catch (_) { /* 无痕模式 */ }
 
   host.innerHTML = html`<div class="progress-track"><div class="progress-fill indeterminate"></div></div><p class="muted">${t('pe.opening')}</p>`;
-  const fd = new FormData();
-  fd.append('file', file);
-  ApiClient.upload(`${API}/open`, fd).then((res) => {
+  function uploadSource(source) {
+    const fd = new FormData();
+    fd.append('file', source);
+    return ApiClient.upload(`${API}/open`, fd);
+  }
+
+  uploadSource(file).then((res) => {
     if (disposed) return;
     data = res;
     render();
@@ -832,7 +836,10 @@ export function mountPageEditor(host, { file, tool, initialPage = 0, inlinePage,
     }
     if (el.id === 'pe-comment') {
       const it = items.find((x) => x.id === selected);
-      if (it) it.comment = el.value;
+      if (it) {
+        it.comment = el.value;
+        onChange();
+      }
       return;
     }
     if (el.id === 'pe-author') {
@@ -899,9 +906,10 @@ export function mountPageEditor(host, { file, tool, initialPage = 0, inlinePage,
   }
 
   async function loadExisting() {
+    const token = data.token;
     try {
-      const res = await ApiClient.postJson(`${API}/annots`, { token: data.token });
-      if (disposed) return;
+      const res = await ApiClient.postJson(`${API}/annots`, { token });
+      if (disposed || data.token !== token) return;
       existing = res.annots;
       renderItems();
       renderSide();
@@ -942,6 +950,24 @@ export function mountPageEditor(host, { file, tool, initialPage = 0, inlinePage,
   }
 
   return {
+    async reload(file) {
+      const updated = await uploadSource(file);
+      if (disposed) return;
+      stage?.remove();
+      data = updated;
+      page = Math.min(page, data.page_count - 1);
+      items = [];
+      selected = null;
+      nativeSelection = null;
+      nativeEdits.clear();
+      deleted.clear();
+      existing = [];
+      lastFind = null;
+      crop.auto = false;
+      seam.on = false;
+      render();
+      if (mode === 'edit') loadExisting();
+    },
     get canRun() {
       if (!data) return false;
       if (mode === 'crop') return crop.auto || items.length > 0;

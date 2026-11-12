@@ -134,6 +134,11 @@ export function renderDoc(view, id) {
   let zoom = 'fit';
   let thumbsOpen;
   let inlineEditor;
+  let inlineClose;
+  let flushEdit;
+  let editTimer;
+  let savingEdit;
+  let switchingTool = false;
   let panel = null; // { type: 'tool' | 'text' | 'ai' | 'results', tool }
   const results = []; // 本次打开期间的处理结果
   // 切换语言会重绘面板：文字和 AI 回答缓存下来，不必重新识别 / 重新问
@@ -224,8 +229,13 @@ export function renderDoc(view, id) {
       renderThumbs();
       layoutPages();
     });
-    $('#undo-btn', root).addEventListener('click', () => history_('undo'));
-    $('#redo-btn', root).addEventListener('click', () => history_('redo'));
+    $('#undo-btn', root).addEventListener('click', () => switchAfterEdit(() => history_('undo')));
+    $('#redo-btn', root).addEventListener('click', () => switchAfterEdit(() => history_('redo')));
+    $('#save-btn', root).addEventListener('click', async (event) => {
+      if (!inlineEditor?.canRun && !savingEdit) return;
+      event.preventDefault();
+      if (await flushEdit() && !disposed) $('#save-btn', root).click();
+    });
     $('#ribbon-tabs', root).addEventListener('click', (e) => {
       const b = e.target.closest('[data-tab]');
       if (!b) return;
@@ -237,7 +247,7 @@ export function renderDoc(view, id) {
       if (!b || b.disabled) return;
       const tab = tabs.find((t) => t.id === activeTab);
       const item = tab.items.filter((x) => !x.sep)[Number(b.dataset.item)];
-      runItem(item);
+      switchAfterEdit(() => runItem(item));
     });
     $('.doc-zoom', root).addEventListener('click', (e) => {
       const b = e.target.closest('[data-zoom]');
@@ -271,7 +281,7 @@ export function renderDoc(view, id) {
     $('#doc-meta', root).textContent = parts.join(' · ');
     const undo = $('#undo-btn', root);
     const redo = $('#redo-btn', root);
-    undo.disabled = !info.can_undo || busy;
+    undo.disabled = (!info.can_undo && !inlineEditor?.canRun) || busy;
     redo.disabled = !info.can_redo || busy;
     undo.title = info.can_undo ? t('doc.undoTitle', { what: verLabel(info.undo_label) }) : t('doc.nothingToUndo');
     redo.title = info.can_redo ? t('doc.redoTitle', { what: verLabel(info.redo_label) }) : t('doc.nothingToRedo');
@@ -295,7 +305,7 @@ export function renderDoc(view, id) {
     $('#ribbon-items', root).innerHTML = tab.items.map((it) => {
       if (it.sep) return '<span class="ribbon-sep" aria-hidden="true"></span>';
       const t = it.tool ? TOOL_MAP[it.tool] : null;
-      const off = busy || root.classList.contains('is-editing-inline') || info.encrypted || (t && t.requires && caps && !caps[t.requires]);
+      const off = (busy && !savingEdit) || info.encrypted || (t && t.requires && caps && !caps[t.requires]);
       const title = t ? t.desc : it.label;
       return html`<button type="button" class="ribbon-btn" data-office-action="${it.act || it.tool || ''}" data-item="${n++}" ${off ? 'disabled' : ''} title="${escapeHtml(title)}">
         <span class="ribbon-icon" aria-hidden="true">${it.icon}</span><span>${it.label}</span></button>`;
@@ -588,6 +598,7 @@ export function renderDoc(view, id) {
     setBusy(true, busyText);
     try {
       const res = await request();
+      if (disposed) return null;
       const sizeChanged = res.page_count !== info.page_count;
       info = res;
       recentDocs.touch(info);
@@ -598,7 +609,7 @@ export function renderDoc(view, id) {
       if (sizeChanged && res.message && res.message.key === 'delete') selected.clear();
       busy = false;
       renderAll();
-      if (okText || res.message) toast(okText || t('doc.undoable', { msg: verLabel(res.message) }));
+      if (okText !== false && (okText || res.message)) toast(okText || t('doc.undoable', { msg: verLabel(res.message) }));
       return res;
     } catch (err) {
       toast(err.message, 'error');
@@ -606,7 +617,7 @@ export function renderDoc(view, id) {
     } finally {
       busy = false;
       root.classList.remove('is-busy');
-      if (info) { renderHeader(); renderRibbon(); }
+      if (info && !disposed) { renderHeader(); renderRibbon(); }
     }
   }
 
@@ -774,22 +785,55 @@ export function renderDoc(view, id) {
     showPanel({ type: 'tool', tool });
   }
 
+  async function switchAfterEdit(action) {
+    if (switchingTool || (busy && !savingEdit)) return;
+    switchingTool = true;
+    try {
+      if (flushEdit && !await flushEdit()) return;
+      if (disposed) return;
+      inlineClose?.();
+      await action();
+    } finally {
+      switchingTool = false;
+    }
+  }
+
   async function openInlineEditor(tool) {
     const editor = $('#doc-inline-edit', root);
     const ribbon = editor.parentElement;
     if (busy || !editor.hidden) return;
     editor.innerHTML = html`
       <header class="doc-inline-actions">
-        <button type="button" class="quiet-button small" data-exit-edit data-i18n="doc.exitEdit"></button>
-        <button type="button" class="dock-primary small" data-save-edit data-i18n="pe.edit.run" disabled></button>
+        <span role="status" class="muted" data-edit-status></span>
+        <button type="button" class="quiet-button small" data-retry-edit data-i18n="doc.retryEdit" hidden></button>
       </header>
       <div class="doc-inline-work" aria-busy="true"><p class="muted">${t('pe.opening')}</p></div>`;
     const host = $('.doc-inline-work', editor);
-    const save = $('[data-save-edit]', editor);
-    const exit = $('[data-exit-edit]', editor);
-    const close = () => {
+    const status = $('[data-edit-status]', editor);
+    const retry = $('[data-retry-edit]', editor);
+    const canvas = $('#doc-canvas', root);
+    const inlineLifetime = new AbortController();
+    let output;
+    let needsReload = false;
+
+    function scheduleSave() {
+      clearTimeout(editTimer);
+      if (savingEdit) return;
+      if (!inlineEditor?.canRun) {
+        status.textContent = '';
+        return;
+      }
+      status.textContent = t('doc.editPending');
+      editTimer = setTimeout(() => flushEdit(), 1600);
+    }
+
+    inlineClose = () => {
+      inlineLifetime.abort();
+      clearTimeout(editTimer);
       inlineEditor?.dispose();
       inlineEditor = null;
+      inlineClose = null;
+      flushEdit = null;
       editor.hidden = true;
       editor.replaceChildren();
       root.classList.remove('is-editing-inline');
@@ -797,16 +841,65 @@ export function renderDoc(view, id) {
       renderRibbon();
       $('#doc-thumbs', root).inert = false;
       layoutPages();
-      $(`[data-office-action="${tool.id}"]`, root)?.focus({ preventScroll: true });
+      renderHeader();
     };
+
+    flushEdit = () => {
+      clearTimeout(editTimer);
+      if (savingEdit) return savingEdit;
+      if (!inlineEditor?.canRun && !needsReload) return Promise.resolve(true);
+      savingEdit = Promise.resolve().then(async () => {
+        status.textContent = t('doc.editSaving');
+        retry.hidden = true;
+        editor.inert = true;
+        const stage = $('.doc-page > .pe-stage', root);
+        if (stage) stage.inert = true;
+        const { scrollTop, scrollLeft } = canvas;
+        let success = false;
+        try {
+          if (!needsReload) {
+            const updated = await mutate(async () => {
+              output ??= await inlineEditor.run();
+              return ApiClient.postJson(`/api/doc/${info.id}/apply`, { filename: output.filename, tool: tool.id });
+            }, false);
+            if (!updated || disposed) return false;
+            output = null;
+            needsReload = true;
+            canvas.scrollTo({ top: scrollTop, left: scrollLeft });
+          }
+          if (!switchingTool) await inlineEditor.reload(await docFile(info));
+          needsReload = false;
+          status.textContent = t('doc.editSaved');
+          success = true;
+          return true;
+        } catch (err) {
+          if (!disposed) toast(err.message, 'error');
+          return false;
+        } finally {
+          if (!success && !disposed) {
+            status.textContent = t(needsReload ? 'doc.editReloadFailed' : 'doc.editSaveFailed');
+            retry.hidden = false;
+          }
+          if (stage) stage.inert = false;
+          editor.inert = false;
+          savingEdit = null;
+        }
+      });
+      return savingEdit;
+    };
+
     applyTranslations(editor);
     ribbon.style.minHeight = `${ribbon.offsetHeight}px`;
     editor.hidden = false;
     root.classList.add('is-editing-inline');
     renderRibbon();
     $('#doc-thumbs', root).inert = true;
-    exit.addEventListener('click', close);
-    exit.focus();
+    retry.addEventListener('click', () => flushEdit());
+    const onBlur = (event) => {
+      if (event.target.closest('.pe-native-layer input, .pe-text, #pe-comment')) scheduleSave();
+    };
+    editor.addEventListener('focusout', onBlur);
+    canvas.addEventListener('focusout', onBlur, { signal: inlineLifetime.signal });
     try {
       const file = await docFile(info);
       if (disposed || !editor.contains(host)) return;
@@ -821,39 +914,19 @@ export function renderDoc(view, id) {
         },
         onChange: () => {
           host.removeAttribute('aria-busy');
-          save.disabled = busy || !inlineEditor.canRun;
+          renderHeader();
+          if (!needsReload && !savingEdit) {
+            output = null;
+            retry.hidden = true;
+            scheduleSave();
+          }
         },
       });
     } catch (err) {
       if (disposed || !editor.contains(host)) return;
-      close();
+      inlineClose();
       toast(err.message, 'error');
     }
-    save.addEventListener('click', async () => {
-      if (!inlineEditor?.canRun || busy) return;
-      save.disabled = true;
-      exit.disabled = true;
-      host.inert = true;
-      const canvas = $('#doc-canvas', root);
-      const { scrollTop, scrollLeft } = canvas;
-      const stage = $('.doc-page > .pe-stage', root);
-      stage.inert = true;
-      const updated = await mutate(async () => {
-        const result = await inlineEditor.run();
-        return ApiClient.postJson(`/api/doc/${info.id}/apply`, { filename: result.filename, tool: tool.id });
-      });
-      if (disposed) return;
-      if (updated) {
-        close();
-        canvas.scrollTo({ top: scrollTop, left: scrollLeft });
-      }
-      else {
-        host.inert = false;
-        stage.inert = false;
-        save.disabled = false;
-        exit.disabled = false;
-      }
-    });
   }
 
   async function openWatermark(tool) {
@@ -1026,10 +1099,11 @@ export function renderDoc(view, id) {
   /* ---------- 键盘 ---------- */
   function onKey(e) {
     const t = e.target;
-    if (!info || root.classList.contains('is-editing-inline') || (t && t.closest && t.closest('input,textarea,select,[contenteditable]'))) return;
+    if (!info || (t && t.closest && t.closest('input,textarea,select,[contenteditable]'))) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); if (info.can_undo) history_('undo'); }
-    else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); if (info.can_redo) history_('redo'); }
+    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); if (info.can_undo || inlineEditor?.canRun) switchAfterEdit(() => history_('undo')); }
+    else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); if (info.can_redo) switchAfterEdit(() => history_('redo')); }
+    else if (inlineClose) return;
     else if (mod && e.key.toLowerCase() === 'a' && info.page_count > 1) {
       e.preventDefault();
       for (let i = 1; i <= info.page_count; i++) selected.add(i);
@@ -1043,6 +1117,21 @@ export function renderDoc(view, id) {
     }
   }
   document.addEventListener('keydown', onKey);
+  const onNavigate = (event) => {
+    if (!inlineClose || event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href^="#/"]');
+    if (!link || link.hash === location.hash) return;
+    event.preventDefault();
+    switchAfterEdit(() => { location.hash = link.hash; });
+  };
+  document.addEventListener('click', onNavigate);
+  const onUnload = (event) => {
+    if (!inlineEditor?.canRun && !savingEdit) return;
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  window.addEventListener('beforeunload', onUnload);
 
   const onResize = () => { if (typeof zoom !== 'number') layoutPages(); };
   window.addEventListener('resize', onResize);
@@ -1061,10 +1150,12 @@ export function renderDoc(view, id) {
 
   return () => {
     disposed = true;
-    inlineEditor?.dispose();
+    inlineClose?.();
+    window.removeEventListener('beforeunload', onUnload);
     view.classList.remove('is-doc');
     document.title = 'Froffice';
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('click', onNavigate);
     view.removeEventListener('click', onViewClick);
     offLang();
     window.removeEventListener('resize', onResize);

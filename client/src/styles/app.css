@@ -271,11 +271,11 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
 .doc-shell.is-editing-inline .doc-ribbon{grid-template-columns:minmax(0,max-content) minmax(0,1fr) minmax(0,2fr)}
 .doc-shell.is-editing-inline .ribbon-target{display:none}
 .doc-shell.is-editing-inline .ribbon-items{flex-wrap:wrap;overflow:visible}
-.doc-shell.is-editing-inline :is(.page-tools,#undo-btn,#redo-btn){visibility:hidden}
+.doc-shell.is-editing-inline .page-tools{visibility:hidden}
 .doc-shell.is-editing-inline .doc-thumbs{pointer-events:none}
 .doc-inline-edit{min-width:0;display:flex;align-items:center;gap:8px;padding-left:8px;margin-left:8px;border-left:1px solid var(--line)}
 .doc-inline-edit[hidden]{display:none}
-.doc-inline-actions{order:1;display:flex;align-items:center;gap:8px;flex-shrink:0}
+.doc-inline-actions{font-size:12px;order:1;display:flex;align-items:center;gap:8px;flex-shrink:0}
 @media(max-width:1100px){
   .doc-shell.is-editing-inline .doc-ribbon{grid-template-columns:minmax(0,max-content) minmax(0,1fr)}
   .doc-shell.is-editing-inline .doc-inline-edit{grid-column:1/-1;margin-left:0;padding:4px 0;border-left:0;border-top:1px solid var(--line)}
