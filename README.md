@@ -13,7 +13,7 @@ Froffice runs as a local web app. Drop a file into the workspace and it opens in
 | From PDF | PDF to Word, PDF tables to Excel, PDF to PPT, PDF to images, PDF to long image, extract text |
 | To PDF | Office (Word, Excel, PPT, WPS) to PDF, images to PDF, OFD to PDF (e-invoices and official documents, with seal appearance) |
 | Pages | merge, split, extract, delete, rotate, resize, crop or trim margins, compress |
-| Edit & sign | edit PDF (text, images, shapes, highlight, white-out), hand-drawn or image signature, stamps including cross-page seals, annotations, headers and footers, page numbers, fill PDF forms |
+| Edit & sign | edit PDF (add text, images, shapes, highlight, white-out; move, resize or delete existing text and images), hand-drawn or image signature, stamps including cross-page seals, annotations, headers and footers, page numbers, fill PDF forms |
 | Watermarks & seals | add watermark, remove watermark (deletes watermark objects in PDF and Word; repairs scans), remove red seals |
 | Passwords | remove edit restrictions, set open password (AES-256 for PDF, Office standard encryption), remove a known password, try common weak passwords, redact by keyword, ID, phone, email or bank card |
 | OCR, compare & AI | OCR, searchable PDF from scans, document compare across formats, scanned tables to Excel, AI document reader |

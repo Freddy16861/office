@@ -289,13 +289,19 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
 .doc-inline-work #pe-options{flex-shrink:0;white-space:nowrap}
 .doc-inline-work #pe-side:popover-open{position:fixed;inset:auto 16px auto auto;margin:0;width:min(320px,calc(100% - 32px));max-height:65vh;overflow:auto;padding:14px;border:1px solid var(--line);border-radius:10px;color:var(--text);background:var(--surface);box-shadow:var(--shadow)}
 .doc-inline-work .wm-pager{margin:0}
-.doc-page > .pe-stage{position:absolute;inset:0;display:block;z-index:1}
+.doc-page > .pe-stage{position:absolute;inset:0;display:block;z-index:1;touch-action:none;user-select:none}
 .doc-page > .pe-stage{container-type:inline-size}
-.pe-native-layer{position:absolute;inset:0;pointer-events:none;z-index:1}
-.pe-native-layer input{position:absolute;pointer-events:auto;padding:0;border:0;outline:0;background:transparent;color:transparent;line-height:1;min-width:0;border-radius:0;cursor:text}
-.pe-native-layer input:hover{outline:1px dashed var(--accent)}
-.pe-native-layer input:focus,.pe-native-layer input.changed{z-index:1;background:white;color:#151515;outline:1px solid var(--accent)}
-.pe-editing-overlay .pe-native-layer input{pointer-events:none}
+.pe-native-layer{position:absolute;inset:0;pointer-events:none;z-index:2}
+.pe-native-box{position:absolute;pointer-events:auto}
+.pe-native-box input{position:relative;width:100%;height:100%;padding:0;border:0;outline:0;background:transparent;color:transparent;line-height:1;min-width:0;border-radius:0;cursor:text}
+.pe-native-box:hover input{outline:1px dashed var(--accent)}
+.pe-native-box input:focus,.pe-native-box input.changed,.pe-native-box.moved input{z-index:1;background:white;color:#151515;outline:1px solid var(--accent)}
+.pe-native-grip{display:none;position:absolute;top:-11px;left:-11px;width:20px;height:20px;border-radius:50%;background:var(--surface);border:1.5px solid var(--accent);color:var(--accent);font-size:11px;line-height:17px;text-align:center;cursor:move;z-index:3;touch-action:none;user-select:none}
+.pe-native-box:hover .pe-native-grip,.pe-native-box:focus-within .pe-native-grip,.pe-native-box.moved .pe-native-grip{display:block}
+.pe-native-mask,.pe-original-mask{position:absolute;background:#fff;pointer-events:none}
+.pe-stage > img.pe-base{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;box-shadow:none;object-fit:fill;pointer-events:none;user-select:none;-webkit-user-drag:none}
+.pe-has-base .pe-original-mask,.pe-has-base .pe-native-mask{display:none}
+.pe-editing-overlay .pe-native-layer .pe-native-box{pointer-events:none}
 .pe-editing-overlay .pe-native-layer input.changed{outline:0}
 .doc-page > .pe-stage > #pe-page{display:none}
 .doc-shell.is-busy .doc-canvas{cursor:progress}
@@ -512,3 +518,53 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
 .pe-selected-col{flex-direction:column;align-items:stretch}
 .pe-selected-col .text-button{align-self:flex-start}
 .pe-existing-list{max-height:240px;overflow:auto}
+
+.doc-page-retry{position:absolute;top:12px;left:12px;z-index:3}
+.doc-page-retry[hidden]{display:none}
+
+.pe-original-images{position:absolute;inset:0;pointer-events:none;z-index:1}
+.pe-original-image{position:absolute;pointer-events:auto;cursor:move;outline:1px solid transparent;box-sizing:border-box;touch-action:none;user-select:none}
+.pe-original-image:hover{outline:1px dashed var(--accent)}
+.pe-original-image.selected,.pe-original-image:focus-visible{outline:2px solid var(--accent);z-index:2}
+.pe-original-image[hidden]{display:none}
+.pe-original-image img{display:none;width:100%;height:100%;max-height:none;object-fit:fill;pointer-events:none;background:none;box-shadow:none}
+.pe-original-image.moved img{display:block}
+.pe-original-image .pe-del,.pe-original-image .pe-handle,.pe-original-image .pe-grip{display:none}
+.pe-original-image.selected .pe-grip{display:block;position:absolute;top:-11px;left:-11px;width:22px;height:22px;border-radius:50%;background:var(--surface);border:1.5px solid var(--accent);color:var(--accent);font-size:12px;line-height:19px;text-align:center;cursor:move;z-index:3}
+.pe-original-image.selected .pe-del,.pe-original-image:hover .pe-del{display:block;position:absolute;top:-11px;right:-11px;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:14px;line-height:22px;cursor:pointer;z-index:3}
+.pe-original-image.selected .pe-handle{display:block;position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;border:2px solid var(--accent);border-radius:3px;background:#fff;cursor:nwse-resize;z-index:3}
+
+.pe-original-images{z-index:1}
+.pe-native-layer{z-index:2}
+.pe-items{pointer-events:none;z-index:3}
+.pe-items > *{pointer-events:auto}
+
+@media(max-width:760px){
+  .workbench.doc-open{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+  .workbench.doc-open > .side{flex-shrink:0}
+  .workbench.doc-open > div:not(.side){flex-basis:0!important;min-height:0}
+  .workbench.doc-open .main.is-doc{height:auto;min-height:0;flex:1}
+  .doc-ribbon,.doc-shell.is-editing-inline .doc-ribbon{grid-template-columns:minmax(0,1fr)}
+  .doc-ribbon .ribbon-tabs{max-width:none;margin:0;border-right:0}
+  .doc-shell.is-editing-inline .ribbon-items{flex-wrap:nowrap;overflow-x:auto}
+  .doc-shell.is-editing-inline .doc-inline-edit{overflow-x:auto}
+  .doc-inline-edit .pe-toolbar{flex-wrap:nowrap}
+  .doc-inline-edit .doc-inline-work{flex-shrink:0}
+  .doc-status{gap:4px;padding:4px 8px;flex-wrap:wrap}
+}
+
+/* ---------- 紧凑编辑工具栏（桌面）：两行以内，文档区尽量大 ---------- */
+@media(min-width:761px){
+  .ribbon-btn{flex-direction:row;flex-shrink:0;gap:5px;min-width:0;padding:4px 9px;font-size:12px}
+  .ribbon-icon{font-size:14px;height:18px}
+  .ribbon-sep{margin:6px 4px}
+  .ribbon-items,.doc-shell.is-editing-inline .ribbon-items{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+  .doc-shell.is-editing-inline .doc-ribbon{grid-template-columns:minmax(0,max-content) minmax(0,1fr)}
+  .doc-shell.is-editing-inline .doc-inline-edit{grid-column:1/-1;margin-left:0;padding:3px 0;border-left:0;border-top:1px solid var(--line)}
+  .doc-inline-work{overflow-x:auto;scrollbar-width:thin}
+  .doc-inline-work .pe-root{flex-wrap:nowrap}
+  .doc-inline-edit .pe-toolbar{flex-wrap:nowrap;white-space:nowrap}
+  .doc-inline-work .pe-tool,.doc-inline-edit .pe-toolbar > *{flex-shrink:0}
+  .doc-inline-work .pe-tool{padding:4px 6px;font-size:12px}
+  .doc-top{padding:6px 16px}
+}

@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from difflib import SequenceMatcher
+
 import numpy as np
 import pymupdf
 
@@ -533,6 +535,25 @@ def _editable_spans(page, spans):
     return result
 
 
+def editable_images(token, index):
+    from server.services.pdf_image_objects import split_page_objects
+    try:
+        return split_page_objects(str(session_file(token)), index)
+    except ValueError as exc:
+        raise EditError(str(exc)) from exc
+
+
+def extract_editable_image(token, index, *, image_id=None, box=None, transparent=False, kind="image", annot_xref=None):
+    from server.services.pdf_image_objects import extract_image_png
+    try:
+        return extract_image_png(
+            str(session_file(token)), index, image_id=image_id, box=box,
+            transparent=transparent, kind=kind, annot_xref=annot_xref,
+        )
+    except ValueError as exc:
+        raise EditError(str(exc)) from exc
+
+
 def editable_text(token, index):
     with _open(session_file(token)) as doc:
         if not 0 <= index < len(doc):
@@ -555,7 +576,7 @@ def _replace_text(doc, replacements):
         edits = by_page.setdefault(index, {})
         if span_id in edits:
             raise EditError("同一文字段不能重复替换。")
-        edits[span_id] = text
+        edits[span_id] = replacement
 
     for index, edits in by_page.items():
         page = doc[index]
@@ -569,20 +590,32 @@ def _replace_text(doc, replacements):
             for char in span["chars"] if not char["c"].isspace()
         ]
         inserts = []
-        for span_id, text in edits.items():
+        for span_id, replacement in edits.items():
+            text = replacement["text"]
+            moved = all(replacement.get(k) is not None for k in ("x", "y", "w", "h"))
             span = editable[span_id]
             rect = pymupdf.Rect(span["bbox"])
-            for char in span["chars"]:
+            original = "".join(char["c"] for char in span["chars"])
+            operations = SequenceMatcher(None, original, text, autojunk=False).get_opcodes()
+            deletion_only = (not moved) and all(tag in ("equal", "delete") for tag, *_ in operations)
+            # A deletion must not destroy and re-create the retained glyphs (or their font).
+            removed = {i for tag, start, end, _, _ in operations if tag == "delete"
+                       for i in range(start, end)} if deletion_only else set(range(len(original)))
+            retained = [pymupdf.Rect(char["bbox"]) for i, char in enumerate(span["chars"])
+                        if i not in removed and not char["c"].isspace()]
+            for i, char in enumerate(span["chars"]):
+                if i not in removed:
+                    continue
                 glyph = pymupdf.Rect(char["bbox"])
                 if glyph.is_empty:
                     continue
                 # Intersect the selected glyph without touching neighboring runs.
                 center = (glyph.tl + glyph.br) / 2
                 mark = pymupdf.Rect(center.x - .05, center.y - .05, center.x + .05, center.y + .05)
-                if any(mark.intersects(other) for other in other_glyphs):
+                if any(mark.intersects(other) for other in other_glyphs + retained):
                     raise EditError("所选文字与相邻文字重叠，无法安全替换。")
                 page.add_redact_annot(mark, fill=False, cross_out=False)
-            if not text.strip():
+            if deletion_only or not text.strip():
                 continue
             flags = span["flags"]
             names = ("helv", "hebo", "heit", "hebi")
@@ -593,12 +626,20 @@ def _replace_text(doc, replacements):
                 font_name = CJK_FONT
                 if any(not font.has_glyph(ord(c)) for c in text):
                     raise EditError("替换文字包含当前字体不支持的字符。")
+            target_rect = _visible_rect(page, replacement) if moved else rect
             width = font.text_length(text, fontsize=span["size"])
-            size = span["size"] * min(1, rect.width / max(width, 0.1))
+            avail_w = max(target_rect.width, rect.width) if moved else rect.width
+            size = span["size"] * min(1, avail_w / max(width, 0.1))
             if size < min(4, span["size"]):
                 raise EditError("替换文字太长，无法放进原文字区域。")
             color = pymupdf.sRGB_to_pdf(span["color"])
-            inserts.append((span["origin"], text, font_name, size, color))
+            if moved:
+                dx = span["origin"][0] - rect.x0
+                dy = span["origin"][1] - rect.y0
+                origin = (target_rect.x0 + dx, target_rect.y0 + dy)
+            else:
+                origin = span["origin"]
+            inserts.append((origin, text, font_name, size, color))
         page.apply_redactions(images=0, graphics=0, text=0)
         for origin, text, font, size, color in inserts:
             if font == CJK_FONT:
@@ -607,17 +648,162 @@ def _replace_text(doc, replacements):
     return set(by_page)
 
 
-def apply_items(input_path: str, output_path: str, items: Sequence[Dict[str, Any]], replacements=(), *, annotations=(), delete_annotations=(), author="") -> Dict[str, Any]:
+def _covering_native_image(native_images: Sequence[Dict[str, Any]], box: Dict[str, float]) -> Optional[str]:
+    bx0, by0, bx1, by1 = box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"]
+    area = max((bx1 - bx0) * (by1 - by0), 1e-9)
+    # Pick smallest native image covering >= 90% of the region
+    candidates = []
+    for img in native_images:
+        ix0, iy0, ix1, iy1 = img["x"], img["y"], img["x"] + img["w"], img["y"] + img["h"]
+        ow = max(0.0, min(bx1, ix1) - max(bx0, ix0))
+        oh = max(0.0, min(by1, iy1) - max(by0, iy0))
+        if (ow * oh) / area >= 0.90:
+            candidates.append((img["w"] * img["h"], img["id"]))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][1]
+
+
+def apply_items(
+    input_path: str,
+    output_path: str,
+    items: Sequence[Dict[str, Any]],
+    replacements=(),
+    *,
+    annotations=(),
+    delete_annotations=(),
+    delete_images=(),
+    move_images=(),
+    region_edits=(),
+    author="",
+    removal_only=False,
+) -> Dict[str, Any]:
     """把前端放好的内容写进 PDF。每项：type、page（从 0 开始，-1 表示每一页）、x/y/w/h 比例坐标，
     text：text / size / color / align；image：data（data URL）；rect：color / width；
     highlight：color；whiteout：无；line：color / width（从框的左上画到右下）"""
-    if not items and not replacements and not annotations and not delete_annotations:
+    if not items and not replacements and not annotations and not delete_annotations and not delete_images and not move_images and not region_edits:
         raise EditError("还没有在页面上添加任何内容。")
     doc = _open(input_path)
     try:
         images: Dict[str, bytes] = {}
-        placed = len(replacements)
-        pages_touched = _replace_text(doc, replacements)
+        removed_pages = set()
+        reinsertions: List[Tuple[int, Dict[str, float], bytes]] = []
+        vector_redacts: List[Tuple[int, Dict[str, float]]] = []
+        vector_draws_remove: List[Tuple[int, Dict[str, float]]] = []
+        annot_removes: List[Tuple[int, int]] = []
+
+        if move_images or region_edits or delete_images:
+            from server.services.pdf_image_objects import (
+                _find_occurrence,
+                _inpaint_parent_occurrence,
+                delete_vector_regions,
+                extract_image_png,
+                image_objects,
+                rewrite_images,
+            )
+            try:
+                # 1. Extract all images that need to be re-placed at new destinations before modifying doc
+                for mv in move_images:
+                    if removal_only:
+                        continue
+                    png = extract_image_png(input_path, mv["page"], image_id=mv["id"], transparent=False)
+                    reinsertions.append((mv["page"], mv, png))
+
+                inpaint_groups: Dict[Tuple[int, str], Tuple[List[Dict[str, float]], bool]] = {}
+                deleted_set = {(d["page"], d["id"]) for d in delete_images} | {(m["page"], m["id"]) for m in move_images}
+                native_cache: Dict[int, List[Dict[str, Any]]] = {}
+
+                for reg in region_edits:
+                    pno = int(reg["page"])
+                    if not 0 <= pno < len(doc):
+                        raise EditError("页码超出范围。")
+                    src = reg["src"]
+                    parent_id = reg.get("parent_id")
+                    action = reg.get("action", "move")
+                    transparent = bool(reg.get("remove_white", True))
+                    if action in ("vector_move", "vector_delete"):
+                        if action == "vector_move" and not removal_only:
+                            dst = reg.get("dst")
+                            if not dst:
+                                raise EditError("缺少移动后的目标位置。")
+                            png = extract_image_png(input_path, pno, box=src, kind="vector")
+                            reinsertions.append((pno, dst, png))
+                        vector_draws_remove.append((pno, src))
+                        continue
+                    if action in ("annot_move", "annot_delete"):
+                        axref = int(reg.get("annot_xref") or 0)
+                        if axref <= 0:
+                            raise EditError("缺少批注编号。")
+                        if action == "annot_move" and not removal_only:
+                            dst = reg.get("dst")
+                            if not dst:
+                                raise EditError("缺少移动后的目标位置。")
+                            png = extract_image_png(input_path, pno, kind="annot", annot_xref=axref)
+                            reinsertions.append((pno, dst, png))
+                        annot_removes.append((pno, axref))
+                        continue
+                    if action in ("move", "extract_move") and not removal_only:
+                        dst = reg.get("dst")
+                        if not dst:
+                            raise EditError("缺少移动后的目标位置。")
+                        png = extract_image_png(input_path, pno, image_id=parent_id, box=src, transparent=transparent)
+                        reinsertions.append((pno, dst, png))
+                    if parent_id is None:
+                        if pno not in native_cache:
+                            native_cache[pno] = image_objects(input_path, pno)
+                        parent_id = _covering_native_image(native_cache[pno], src)
+                    if parent_id and (pno, parent_id) not in deleted_set:
+                        preserve = action in ("move", "delete")
+                        boxes, prev_preserve = inpaint_groups.setdefault((pno, parent_id), ([], preserve))
+                        boxes.append(src)
+                        inpaint_groups[(pno, parent_id)] = (boxes, prev_preserve and preserve)
+                    elif not parent_id:
+                        vector_redacts.append((pno, src))
+
+                inpaint_ops = {}
+                for (pno, pid), (boxes, preserve) in inpaint_groups.items():
+                    info = _find_occurrence(doc, input_path, pno, pid)
+                    inpaint_ops[(pno, pid)] = _inpaint_parent_occurrence(doc, doc[pno], info, pid, boxes, preserve_lines=preserve)
+
+                all_deletions = list(delete_images) + [{"page": m["page"], "id": m["id"]} for m in move_images]
+                if all_deletions or inpaint_ops:
+                    content, removed_pages = rewrite_images(doc, deletions=all_deletions, inpaint_ops=inpaint_ops)
+                    doc.close()
+                    doc = pymupdf.open(stream=content, filetype="pdf")
+            except ValueError as exc:
+                raise EditError(str(exc)) from exc
+
+        if vector_draws_remove:
+            by_page_vec: Dict[int, List[Dict[str, float]]] = {}
+            for pno, box in vector_draws_remove:
+                by_page_vec.setdefault(pno, []).append(box)
+            for pno, boxes in by_page_vec.items():
+                if delete_vector_regions(doc[pno], boxes):
+                    removed_pages.add(pno)
+
+        for pno, axref in annot_removes:
+            page = doc[pno]
+            annot = page.load_annot(axref)
+            if annot is not None:
+                page.delete_annot(annot)
+                removed_pages.add(pno)
+
+        for pno, box in vector_redacts:
+            page = doc[pno]
+            page.add_redact_annot(_page_rect(page, box), fill=(1, 1, 1), cross_out=False)
+            page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS, graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED, text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+            removed_pages.add(pno)
+
+        placed = len(replacements) + len(delete_images) + len(move_images) + len(region_edits)
+        pages_touched = _replace_text(doc, replacements) | removed_pages
+
+        for pno, dst, png in reinsertions:
+            page = doc[pno]
+            rect = _page_rect(page, dst)
+            if not rect.is_empty:
+                page.insert_image(rect, stream=png, keep_proportion=False, rotate=page.rotation, overlay=True)
+                pages_touched.add(pno)
         for it in items:
             kind = it.get("type")
             if kind not in ITEM_TYPES:
@@ -892,6 +1078,40 @@ def open_session(saved_path: str, filename: str) -> Dict[str, Any]:
         safe += ".pdf"
     shutil.copyfile(saved_path, folder / safe)
     return {"token": token, "filename": safe, "page_count": len(sizes), "pages": sizes}
+
+
+def _render_doc_page(doc: pymupdf.Document, index: int, width: int) -> bytes:
+    if not 0 <= index < len(doc):
+        raise EditError("页码超出范围。")
+    page = doc[index]
+    width = min(max(int(width), 200), 2000)
+    zoom = width / max(page.rect.width, 1)
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+    return pix.tobytes("jpeg", jpg_quality=88)
+
+
+def render_removal_preview(token: str, index: int, width: int, spec: Dict[str, Any]) -> bytes:
+    """Editor preview background: the page exactly as saving would leave it after removing the objects
+    the user moved or deleted, using the same removal code as apply_items (moved copies are drawn by
+    the browser on top). One implementation for preview and save, so they cannot disagree."""
+    src = session_file(token)
+    on_page = lambda key: [dict(x) for x in (spec.get(key) or ()) if int(x.get("page", -2)) == index]
+    removals = {
+        "delete_images": on_page("delete_images"),
+        "move_images": on_page("move_images"),
+        "region_edits": on_page("region_edits"),
+        "delete_annotations": on_page("delete_annotations"),
+    }
+    replacements = [{"page": index, "span": int(r["span"]), "text": ""} for r in on_page("replacements")]
+    if not any(removals.values()) and not replacements:
+        return render_page(token, index, width)
+    out = src.parent / f".preview-{uuid.uuid4().hex}.pdf"
+    try:
+        apply_items(str(src), str(out), [], replacements, removal_only=True, **removals)
+        with _open(out) as doc:
+            return _render_doc_page(doc, index, width)
+    finally:
+        out.unlink(missing_ok=True)
 
 
 def render_page(token: str, index: int, width: int = 1000) -> bytes:

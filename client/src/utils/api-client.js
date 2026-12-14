@@ -8,8 +8,16 @@ import { officeUrl, officeOptions, officeResponse } from './hosting.js';
 
 export class ApiClient {
   static async request(url, options = {}) {
+    const { timeoutMs = 90000, ...fetchOpts } = options;
+    let timer = null;
+    let controller = null;
+    if (!fetchOpts.signal && timeoutMs > 0) {
+      controller = new AbortController();
+      fetchOpts.signal = controller.signal;
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+    }
     try {
-      const response = await fetch(officeUrl(url), officeOptions(options));
+      const response = await fetch(officeUrl(url), officeOptions(fetchOpts));
       if (!response.ok) {
         let errMessage = t('err.request', { status: response.status });
         try {
@@ -22,15 +30,21 @@ export class ApiClient {
       }
       return officeResponse(await response.json());
     } catch (err) {
+      if (err && err.name === 'AbortError' && controller) {
+        throw new Error(t('err.request', { status: 408 }));
+      }
       console.error(`[API Error] ${url}:`, err);
       throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
   static async upload(url, formData) {
     return this.request(url, {
       method: 'POST',
-      body: formData
+      body: formData,
+      timeoutMs: 300000
     });
   }
 

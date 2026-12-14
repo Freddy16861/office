@@ -1,4 +1,5 @@
 import { officeUrl } from '../utils/hosting.js';
+import { loadPageImage } from '../utils/page-image.js';
 /**
  * Document View
  * 打开文档后的阅读器：上方功能区按文档类型给出操作，左侧页面缩略图（点选、拖动排序），
@@ -123,6 +124,8 @@ function ribbonFor(info) {
 
 export function renderDoc(view, id) {
   view.classList.add('is-doc');
+  const workbench = view.closest('.workbench');
+  workbench?.classList.add('doc-open');
   view.innerHTML = html`<div class="doc-loading"><div class="progress-track"><div class="progress-fill indeterminate"></div></div><p>${t('doc.opening')}</p></div>`;
 
   let info = null;
@@ -131,7 +134,8 @@ export function renderDoc(view, id) {
   const selected = new Set(); // 从 1 开始的页码
   let anchor = null;
   let current = 1;
-  let zoom = 'fit';
+  let zoom = 'page';
+  let canvasObserver;
   let thumbsOpen;
   let inlineEditor;
   let inlineClose;
@@ -270,6 +274,10 @@ export function renderDoc(view, id) {
     renderThumbs();
     renderPages();
     renderPanel();
+    if (!canvasObserver) {
+      canvasObserver = new ResizeObserver(() => { if (typeof zoom !== 'number') layoutPages(); });
+      canvasObserver.observe($('#doc-canvas', root));
+    }
   }
 
   function renderHeader() {
@@ -408,6 +416,7 @@ export function renderDoc(view, id) {
         anchor = n;
       }
       current = n;
+      if (zoom === 'page') layoutPages();
       scrollToPage(n);
       syncSelection();
     });
@@ -473,8 +482,9 @@ export function renderDoc(view, id) {
     const canvas = $('#doc-canvas', root);
     const style = getComputedStyle(canvas);
     const height = canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const tallest = Math.max(...info.pages.map((page) => page.h)) * unit();
-    return Math.min(fitScale(), Math.max(1, height) / tallest);
+    const width = canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const page = info.pages[current - 1] || info.pages[0];
+    return Math.min(Math.max(1, width - 2) / (page.w * unit()), Math.max(1, height - 2) / (page.h * unit()));
   }
 
   function renderPages() {
@@ -495,6 +505,7 @@ export function renderDoc(view, id) {
     canvas.innerHTML = info.pages.map((p, i) => html`
       <div class="doc-page" data-page="${i + 1}" style="aspect-ratio:${p.w}/${p.h};background-image:url('${pageSrc(i, 200)}')">
         <img alt="${t('common.pageN', { n: i + 1 })}" loading="lazy" draggable="false">
+        <button type="button" class="quiet-button doc-page-retry" hidden>${t('doc.retryPage')}</button>
         ${tools ? html`<div class="page-tools">
           <button type="button" data-page-act="rotate-left" title="${t('doc.btn.rotateLeft')}">↺</button>
           <button type="button" data-page-act="rotate-right" title="${t('doc.btn.rotateRight')}">↻</button>
@@ -524,7 +535,17 @@ export function renderDoc(view, id) {
       const img = el.querySelector('img');
       if (Number(img.dataset.w) !== want) {
         img.dataset.w = want;
-        img.src = pageSrc(i, want);
+        const source = pageSrc(i, want);
+        const retry = el.querySelector('.doc-page-retry');
+        const load = () => {
+          retry.hidden = true;
+          loadPageImage(img, source, {
+            onLoad: () => { retry.hidden = true; },
+            onError: () => { retry.hidden = false; },
+          });
+        };
+        retry.onclick = load;
+        load();
       }
     });
   }
@@ -552,6 +573,7 @@ export function renderDoc(view, id) {
         }
         if (best !== current) {
           current = best;
+          if (zoom === 'page') layoutPages();
           syncSelection();
           const th = $(`.doc-thumb[data-page="${current}"]`, root);
           if (th) th.scrollIntoView({ block: 'nearest' });
@@ -805,26 +827,30 @@ export function renderDoc(view, id) {
     editor.innerHTML = html`
       <header class="doc-inline-actions">
         <span role="status" class="muted" data-edit-status></span>
+        <button type="button" class="dock-primary small" data-save-edit data-i18n="doc.saveEdit" hidden></button>
         <button type="button" class="quiet-button small" data-retry-edit data-i18n="doc.retryEdit" hidden></button>
       </header>
       <div class="doc-inline-work" aria-busy="true"><p class="muted">${t('pe.opening')}</p></div>`;
     const host = $('.doc-inline-work', editor);
     const status = $('[data-edit-status]', editor);
+    const saveBtn = $('[data-save-edit]', editor);
     const retry = $('[data-retry-edit]', editor);
     const canvas = $('#doc-canvas', root);
     const inlineLifetime = new AbortController();
     let output;
     let needsReload = false;
 
-    function scheduleSave() {
+    function syncPending() {
       clearTimeout(editTimer);
       if (savingEdit) return;
       if (!inlineEditor?.canRun) {
         status.textContent = '';
+        saveBtn.hidden = true;
         return;
       }
       status.textContent = t('doc.editPending');
-      editTimer = setTimeout(() => flushEdit(), 1600);
+      saveBtn.hidden = false;
+      saveBtn.disabled = false;
     }
 
     inlineClose = () => {
@@ -850,6 +876,7 @@ export function renderDoc(view, id) {
       if (!inlineEditor?.canRun && !needsReload) return Promise.resolve(true);
       savingEdit = Promise.resolve().then(async () => {
         status.textContent = t('doc.editSaving');
+        saveBtn.hidden = true;
         retry.hidden = true;
         editor.inert = true;
         const stage = $('.doc-page > .pe-stage', root);
@@ -879,10 +906,14 @@ export function renderDoc(view, id) {
           if (!success && !disposed) {
             status.textContent = t(needsReload ? 'doc.editReloadFailed' : 'doc.editSaveFailed');
             retry.hidden = false;
+            saveBtn.hidden = true;
           }
           if (stage) stage.inert = false;
+          const activeStage = $('.doc-page > .pe-stage', root);
+          if (activeStage) activeStage.inert = false;
           editor.inert = false;
           savingEdit = null;
+          if (success && !disposed && inlineEditor?.canRun) syncPending();
         }
       });
       return savingEdit;
@@ -894,12 +925,8 @@ export function renderDoc(view, id) {
     root.classList.add('is-editing-inline');
     renderRibbon();
     $('#doc-thumbs', root).inert = true;
+    saveBtn.addEventListener('click', () => flushEdit());
     retry.addEventListener('click', () => flushEdit());
-    const onBlur = (event) => {
-      if (event.target.closest('.pe-native-layer input, .pe-text, #pe-comment')) scheduleSave();
-    };
-    editor.addEventListener('focusout', onBlur);
-    canvas.addEventListener('focusout', onBlur, { signal: inlineLifetime.signal });
     try {
       const file = await docFile(info);
       if (disposed || !editor.contains(host)) return;
@@ -918,7 +945,7 @@ export function renderDoc(view, id) {
           if (!needsReload && !savingEdit) {
             output = null;
             retry.hidden = true;
-            scheduleSave();
+            syncPending();
           }
         },
       });
@@ -1099,8 +1126,9 @@ export function renderDoc(view, id) {
   /* ---------- 键盘 ---------- */
   function onKey(e) {
     const t = e.target;
-    if (!info || (t && t.closest && t.closest('input,textarea,select,[contenteditable]'))) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 's' && inlineClose) { e.preventDefault(); flushEdit?.(); return; }
+    if (!info || (t && t.closest && t.closest('input,textarea,select,[contenteditable]'))) return;
     if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); if (info.can_undo || inlineEditor?.canRun) switchAfterEdit(() => history_('undo')); }
     else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); if (info.can_redo) switchAfterEdit(() => history_('redo')); }
     else if (inlineClose) return;
@@ -1150,9 +1178,11 @@ export function renderDoc(view, id) {
 
   return () => {
     disposed = true;
+    canvasObserver?.disconnect();
     inlineClose?.();
     window.removeEventListener('beforeunload', onUnload);
     view.classList.remove('is-doc');
+    workbench?.classList.remove('doc-open');
     document.title = 'Froffice';
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('click', onNavigate);

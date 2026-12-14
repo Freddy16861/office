@@ -501,10 +501,70 @@ def edit_text(token: str, index: int):
     return {"spans": _edit_call(lambda: pdf_edit.editable_text(token, index))}
 
 
+@router.get("/edit/{token}/images/{index}")
+def edit_images(token: str, index: int):
+    return _edit_call(lambda: pdf_edit.editable_images(token, index))
+
+
+@router.get("/edit/{token}/image/{index}")
+def edit_image_extract(
+    token: str,
+    index: int,
+    id: Optional[str] = Query(default=None, max_length=256, pattern=r"^\d+(?:/\d+)*$"),
+    x: Optional[float] = Query(default=None, ge=0, le=1),
+    y: Optional[float] = Query(default=None, ge=0, le=1),
+    w: Optional[float] = Query(default=None, gt=0, le=1),
+    h: Optional[float] = Query(default=None, gt=0, le=1),
+    transparent: bool = False,
+    kind: str = Query(default="image", pattern=r"^(image|vector|annot)$"),
+    annot_xref: Optional[int] = Query(default=None, ge=1),
+):
+    box = {"x": x, "y": y, "w": w, "h": h} if None not in (x, y, w, h) else None
+    data = _edit_call(lambda: pdf_edit.extract_editable_image(
+        token, index, image_id=id, box=box, transparent=transparent, kind=kind, annot_xref=annot_xref,
+    ))
+    return Response(content=data, media_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+
+class ImageDeletion(BaseModel):
+    page: int = Field(ge=0)
+    id: str = Field(max_length=256, pattern=r"^\d+(?:/\d+)*$")
+
+
+class ImageMove(BaseModel):
+    page: int = Field(ge=0)
+    id: str = Field(max_length=256, pattern=r"^\d+(?:/\d+)*$")
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(gt=0, le=1)
+    h: float = Field(gt=0, le=1)
+
+
+class RegionBox(BaseModel):
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(gt=0, le=1)
+    h: float = Field(gt=0, le=1)
+
+
+class RegionEdit(BaseModel):
+    page: int = Field(ge=0)
+    parent_id: Optional[str] = Field(default=None, max_length=256, pattern=r"^\d+(?:/\d+)*$")
+    annot_xref: Optional[int] = Field(default=None, ge=1)
+    action: str = Field(pattern=r"^(move|delete|extract_move|extract_delete|vector_move|vector_delete|annot_move|annot_delete)$")
+    src: RegionBox
+    dst: Optional[RegionBox] = None
+    remove_white: bool = True
+
+
 class TextReplacement(BaseModel):
     page: int = Field(ge=0)
     span: int = Field(ge=0)
     text: str = Field(max_length=2000)
+    x: Optional[float] = Field(default=None, ge=0, le=1)
+    y: Optional[float] = Field(default=None, ge=0, le=1)
+    w: Optional[float] = Field(default=None, gt=0, le=1)
+    h: Optional[float] = Field(default=None, gt=0, le=1)
 
 
 class EditBox(BaseModel):
@@ -542,6 +602,9 @@ class ApplyBody(BaseModel):
     items: List[Dict[str, Any]] = []
     label: str = "edit"
     replacements: List[TextReplacement] = []
+    delete_images: List[ImageDeletion] = []
+    move_images: List[ImageMove] = []
+    region_edits: List[RegionEdit] = []
     annotations: List[Dict[str, Any]] = []
     delete_annotations: List[Dict[str, int]] = []
     author: str = ""
@@ -592,6 +655,25 @@ def edit_redact(body: RedactBody):
     return _edit_call(run)
 
 
+class RemovalPreviewSpec(BaseModel):
+    replacements: List[TextReplacement] = []
+    delete_images: List[ImageDeletion] = []
+    move_images: List[ImageMove] = []
+    region_edits: List[RegionEdit] = []
+    delete_annotations: List[Dict[str, int]] = []
+
+
+@router.get("/edit/{token}/page/{index}/without")
+def edit_page_without(token: str, index: int, width: int = 1000, spec: str = "{}"):
+    """编辑预览底图：按保存时同一套删除逻辑去掉已移动/删除的对象后渲染（只读，不改会话文件）"""
+    try:
+        parsed = RemovalPreviewSpec.model_validate_json(spec)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="预览参数无效。")
+    data = _edit_call(lambda: pdf_edit.render_removal_preview(token, index, width, parsed.model_dump()))
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+
 @router.post("/edit/apply")
 def edit_apply(body: ApplyBody):
     """签名 / 编辑：写入文字、图片、方框、高亮、涂白、直线"""
@@ -605,7 +687,11 @@ def edit_apply(body: ApplyBody):
                 it["pages"] = parse_page_indices_str(it["pages"]) if it["pages"].strip() else None
         res = pdf_edit.apply_items(
             str(src), out_path, items, [r.model_dump() for r in body.replacements],
-            annotations=body.annotations, delete_annotations=body.delete_annotations, author=body.author,
+            annotations=body.annotations, delete_annotations=body.delete_annotations,
+            delete_images=[image.model_dump() for image in body.delete_images],
+            move_images=[image.model_dump() for image in body.move_images],
+            region_edits=[region.model_dump() for region in body.region_edits],
+            author=body.author,
         )
         return _done(out_name, item_count=res["item_count"], page_count=res["page_count"])
     return _edit_call(run)
